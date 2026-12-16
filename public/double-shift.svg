@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-9 -8 549 224">
+  <defs>
+    <path id="double" fill-rule="evenodd" d="M6 0H66L82 16V78L66 94H6L2 90V4ZM29 22V72H50L55 67V27L50 22Z
+      M106 0H159L174 15V79L159 94H106L91 79V15Z
+      M185 0H209L211 2V67L216 72H234L239 67V2L241 0H265V79L250 94H198L183 79V2Z
+      M277 0H342L355 13V38L347 46L357 55V80L343 94H274V3Z
+      M301 20V37H324L328 33V24L324 20Z M301 56V74H325L330 70V60L325 56Z
+      M369 0H392V71H433V94H366V3Z M444 0H514V22H469V36H509V56H469V72H514V94H441V3Z"/>
+    <path id="shift" d="M52 122L67 107H132V129H82L79 132V139L83 143H121L134 156V187L120 201H53V178H104L107 175V167L104 164H66L52 150Z
+      M144 107H171V142H201V107H228V201H201V165H171V201H144Z
+      M239 107H266V201H239Z M277 107H354V130H305V145H346V167H305V201H277Z
+      M363 107H454V131H422V201H395V131H363Z"/>
+    <mask id="stencil">
+      <rect x="-5" y="-4" width="528" height="215" fill="white"/>
+      <path d="M42 0v94M315 0v94M194 125v55M94 137v35M407 105v31" stroke="black" stroke-width="5"/>
+    </mask>
+  </defs>
+  <g transform="translate(8 0)" mask="url(#stencil)">
+    <use href="#double" fill="#e4e6dd"/>
+    <use href="#shift" fill="#ed9a35" transform="translate(-63 -2) scale(1.27 1)"/>
+    <circle cx="132.5" cy="47" r="32.5" fill="#10181d"/>
+    <path d="M132.5 19v6M132.5 69v6M105 47h6M154 47h6" stroke="#ed9a35" stroke-width="4"/>
+    <path d="M115 37 133 47 149 31" fill="none" stroke="#e4e6dd" stroke-width="6"/>
+  </g>
+</svg>

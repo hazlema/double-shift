@@ -1,0 +1,18 @@
+node_modules/
+dist/
+__pycache__/
+*.blend*
+.netlify/
+release/
+.env
+.env.*
+.aws/
+.codex/
+.agents/
+
+# Local design workspace and playtest recordings. The brief is tracked.
+idea-board.assets/
+idea-board.history.jsonl
+idea-board.json
+idea-board.playtests/
+idea-board.versions/

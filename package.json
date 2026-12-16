@@ -1,0 +1,23 @@
+{
+  "name": "double-shift",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build --base=./ && node scripts/standalone.js",
+    "itch": "npm run build && sh scripts/itch.sh",
+    "preview": "vite preview",
+    "test": "node --test --test-isolation=none tests/*.test.js",
+    "balance": "node tests/balance.js",
+    "smoke": "node tests/smoke.js"
+  },
+  "dependencies": {
+    "@fontsource/barlow": "^5.3.1",
+    "@fontsource/barlow-condensed": "^5.3.1",
+    "three": "0.186.1"
+  },
+  "devDependencies": {
+    "playwright": "1.64.1",
+    "vite": "7.3.7"
+  }
+}
