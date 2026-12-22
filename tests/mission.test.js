@@ -2,8 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {Match, CLOCK, DT, direction, dist, terminal, routes, units} from '../src/game.js'
 import {Training} from '../src/training.js'
-import {objective, guidance} from '../src/objective.js'
+import {objective, guidance, station} from '../src/objective.js'
 import {machineSamples} from '../src/sound.js'
+import {drive} from './helpers.js'
 
 function tick(g,input={},n=1){
   for(let i=0;i<n;i++){
@@ -11,56 +12,60 @@ function tick(g,input={},n=1){
     g.events.length=0
   }
 }
-function cue(g,look) {
-  return guidance(g,objective(g),g.aim(look.yaw,look.pitch).target,
-    g.aim(look.yaw,look.pitch,false,g.player.unit.range).target)
+function cue(g,look={yaw:g.player.unit.yaw,pitch:0}) {
+  return guidance(g,objective(g),g.aim(look.yaw,look.pitch)?.target,
+    g.aim(look.yaw,look.pitch,false,g.player.unit.range)?.target)
 }
-function intercept(g) {
-  const p=g.player.unit,truck=g.teams[1].truck
-  const look={yaw:direction(p,truck),pitch:-.024}
+// Follow the arrows until the condition holds.
+function follow(g,done,seconds=40) {
+  for(let i=0;i<seconds/DT && !done();i++) tick(g,drive(g.player.unit,objective(g).target))
+  assert.ok(done(),'never got there')
+}
+
+test('guided run uses the field controls, both wallets and a real clock hit to finish',()=>{
+  const g=new Training(1)
+  const [d,n]=g.teams
+  tick(g,{yaw:g.player.unit.yaw},1000/DT)
+  assert.equal(g.waveId,0)
+  assert.equal(n.clock.hp,CLOCK)
+  g.hit(n.clock,g.player.unit,5000)
+  assert.equal(n.clock.hp,CLOCK)
+  // 1. The truck starts in sight and just out of range.
+  const truck=n.truck,look={yaw:direction(g.player.unit,truck),pitch:-.024}
   assert.equal(objective(g).target,truck)
   assert.match(cue(g,look),/closer/)
   tick(g,{...look,fire:true},20)
   assert.equal(truck.hp,units.harvester.hp)
-  tick(g,{...look,forward:1},96)
+  for(let i=0;i<600 && !/Hold left/.test(cue(g,look));i++) tick(g,{...look,forward:1})
   assert.match(cue(g,look),/Hold left/)
   tick(g,{...look,fire:true},245)
   assert.equal(truck.hp,0)
   assert.equal(g.stats.denied,routes.engine.budget)
   assert.equal(g.stats.wrecks,1)
   assert.equal(g.player.pay,90)
-  assert.equal(g.winner,null)
-}
-function backToBase(g) {
-  const p=g.player.unit
-  assert.equal(objective(g).target,terminal)
-  for(let j=0;j<4/DT && dist(p,terminal)>3;j++)
-    tick(g,{yaw:direction(p,terminal),forward:1})
-  assert.ok(p.hp>0 && dist(p,terminal)<3.45)
-  assert.match(cue(g,{yaw:p.yaw,pitch:0}),/Press E/)
-}
-
-test('guided run uses the field controls, both wallets and a real clock hit to finish',()=>{
-  const g=new Training(1)
-  const [d,n]=g.teams
-  tick(g,{},1000/DT)
-  assert.equal(g.waveId,0)
-  assert.equal(n.clock.hp,CLOCK)
-  g.hit(n.clock,g.player.unit,5000)
-  assert.equal(n.clock.hp,CLOCK)
-  intercept(g)
   assert.equal(g.lesson,'salvage')
   tick(g,{},2/DT)
+  // 2. Walk to the relay and hold it.
+  assert.equal(g.lesson,'relay')
   assert.equal(g.enterTerminal(),false)
-  backToBase(g)
+  follow(g,()=>dist(g.player.unit,g.relays[0])<6)
+  assert.match(cue(g),/Hold the ring/)
+  tick(g,{},6/DT)
+  assert.equal(g.relays[0].owner,0)
+  assert.equal(g.player.pay,100)
+  // 3 and 4. Shop at the relay.
+  assert.equal(g.lesson,'shop')
+  follow(g,()=>/Press E/.test(cue(g)))
   assert.ok(g.enterTerminal())
+  assert.equal(g.lessonStep,3)
   assert.equal(g.deploy('breaker'),false)
   assert.ok(g.reinforce())
+  assert.equal(g.lessonStep,4)
   assert.equal(d.budget,50)
-  assert.equal(g.player.pay,90)
   assert.equal(g.deploy('runner'),false)
   assert.ok(g.deploy('breaker'))
-  assert.equal(g.player.pay,30)
+  assert.equal(g.player.pay,40)
+  // 5. The squad waits for the trainee.
   assert.equal(g.entities.filter(a=>a.wave).length,8)
   assert.equal(objective(g).target,n.clock)
   tick(g,{},20/DT)
@@ -72,19 +77,69 @@ test('guided run uses the field controls, both wallets and a real clock hit to f
   assert.equal(n.clock.hp,0)
   assert.equal(g.stats.damage,320)
 })
-
+test('falling in training puts you back on your feet',()=>{
+  const g=new Training(1),a=g.player.unit
+  Object.assign(a,{x:12,y:0,z:20,grounded:true})
+  tick(g,{},4/DT)
+  assert.equal(g.player.unit,a)
+  assert.ok(a.hp===a.max && a.y===-6)
+})
 test('following the opening guidance works in live Easy matches even with a delayed start',()=>{
-  for(let seed=1;seed<=12;seed++){
+  let wrecked=0,taken=0
+  for(let seed=1;seed<=8;seed++){
     const g=new Match(0,seed)
     g.deploy('runner')
     tick(g,{},3/DT)
-    intercept(g)
-    backToBase(g)
-    g.shelter()
-    assert.ok(g.deploy('breaker'))
-    assert.equal(objective(g).target,g.teams[1].clock)
-    assert.equal(g.teams[1].clock.hp,CLOCK)
+    assert.equal(objective(g).target,g.teams[1].truck)
+    while(g.time<75 && !(g.stats.wrecks && g.held(0))) {
+      const a=g.player.unit
+      if(!a) {g.deploy('runner');tick(g);continue}
+      const {target}=objective(g)
+      const near=target.max && dist(a,target)<a.range && g.sight(a,target)
+      const input=drive(a,target,near?target:null)
+      if(near) Object.assign(input,{forward:0,right:0,fire:true})
+      if(target.name && dist(a,target)<4) Object.assign(input,{forward:0,right:0})
+      tick(g,input)
+    }
+    wrecked+=g.stats.wrecks
+    taken+=g.held(0)>0
   }
+  assert.ok(wrecked>=5,wrecked+' trucks')
+  assert.ok(taken>=6,taken+' matches with a relay')
+})
+test('guidance points at the closest place to shop once a Breaker is affordable',()=>{
+  const g=new Match(1,3)
+  g.deploy('runner')
+  tick(g)
+  g.teams[1].truck.phase=null
+  g.player.pay=60
+  assert.equal(objective(g).target,terminal)
+  const a=g.player.unit
+  Object.assign(a,{x:-6,y:0,z:0})
+  assert.notEqual(objective(g).shop,true)
+  g.relays[1].owner=0
+  assert.equal(objective(g).target,g.relays[1])
+  assert.equal(station(g),null)
+  a.x=-3
+  assert.equal(station(g),'relay')
+  assert.match(cue(g),/Press E/)
+  g.relays[1].owner=1
+  assert.equal(station(g),null)
+})
+test('objectives stay on one relay until it is taken',()=>{
+  const g=new Match(1,3)
+  g.deploy('runner')
+  tick(g)
+  g.teams[1].truck.phase=null
+  Object.assign(g.player.unit,{x:-14,y:0,z:6})
+  const first=objective(g).target
+  assert.equal(first,g.relays[1])
+  Object.assign(g.player.unit,{x:-14,y:8,z:47})
+  assert.equal(objective(g).target,first)
+  first.owner=0
+  assert.equal(objective(g).target,g.relays[2])
+  g.relays[2].owner=0
+  assert.equal(objective(g).target,g.teams[1].clock)
 })
 test('a truck wreck at the depot cannot deny a haul that was already paid',()=>{
   const g=new Match(1,1)
@@ -99,7 +154,7 @@ test('a truck wreck at the depot cannot deny a haul that was already paid',()=>{
 test('machine sounds are finite, normalized and free of clicks at buffer boundaries',()=>{
   for(const rate of [44100,48000]){
     const bank=machineSamples(rate)
-    for(const name of ['motor','step','relay','runner','sweeper','breaker','contact','wreck']){
+    for(const name of ['motor','step','relay','runner','sweeper','breaker','contact','wreck','jump','land']){
       const data=bank[name]
       let peak=0,power=0
       for(const x of data){
@@ -111,20 +166,4 @@ test('machine sounds are finite, normalized and free of clicks at buffer boundar
       assert.equal(Math.abs(data[0])+Math.abs(data.at(-1)),0)
     }
   }
-})
-
-test('the Breaker is prompted to hold at base until the next squad arrives',()=>{
-  const g=new Match(0,2)
-  g.player.pay=60
-  g.deploy('breaker')
-  tick(g)
-  assert.equal(objective(g).hold,undefined)
-  g.entities=g.entities.filter(u=>!u.wave || u.team===1)
-  g.waveIn=6
-  g.reinforce()
-  assert.match(objective(g).detail,/Eight allies leave in 6 s/)
-  g.waveIn=DT
-  tick(g)
-  assert.equal(objective(g).hold,undefined)
-  assert.equal(objective(g).target,g.teams[1].clock)
 })

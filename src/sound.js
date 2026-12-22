@@ -80,6 +80,15 @@ export function machineSamples(rate) {
       air(time,.082,330,4600,v);ring(time,.39,j%2?plate:latch,v*.52,1+random()*.32)
     }
   })
+  make('jump',.34,(air,ring)=>{
+    air(0,.12,300,2600,.9);ring(0,.2,plate,.3,.8)
+    air(.03,.26,900,6400,.5,.02)
+  })
+  make('land',.62,(air,ring)=>{
+    air(0,.09,300,3900,.9);ring(.002,.4,hull,.95,.9)
+    air(.01,.4,30,360,1.2);ring(.03,.24,plate,.3,.7)
+    air(.09,.4,1100,6000,.24,.03)
+  })
   make('motor',3,(air,ring,out)=>{
     let hiss=0,low=0
     for(let i=0;i<out.length;i++){
@@ -95,8 +104,14 @@ export function machineSamples(rate) {
   return bank
 }
 
+const files=['match','menu','ambience','pad','dash','taken','lost','repair','overcharge','scrap',
+  ...['first','multi2','multi3','multi4','multi5','spree15','taken','lost','overcharge','overtime','day','night'].map(n=>'say-'+n)]
+// Tracks overlap by this much so a loop never clicks or gaps.
+const BLEND=1.6
 export class Sound {
   muted=false
+  music=.55
+  bank={}
   start(){
     if(!window.AudioContext || this.muted) return
     if(!this.ctx) {
@@ -104,15 +119,76 @@ export class Sound {
       this.master=c.createGain()
       this.master.gain.value=.53
       this.master.connect(c.destination)
-      this.bank={}
+      this.score=c.createGain()
+      this.score.gain.value=this.music
+      this.score.connect(this.master)
       for(const [name,data] of Object.entries(machineSamples(c.sampleRate))){
         const buffer=c.createBuffer(1,data.length,c.sampleRate)
         buffer.getChannelData(0).set(data)
         this.bank[name]=buffer
       }
       this.motor=this.emit('motor',0,0,1,true)
+      for(const name of files) this.load(name)
     }
     if(this.ctx.state==='suspended') this.ctx.resume().catch(()=>{})
+  }
+  // Recorded clips stream in behind the synthesized ones. A missing file is
+  // simply never heard.
+  async load(name) {
+    try {
+      const response=await fetch(window.shiftAudio?.[name]||'./audio/'+name+'.mp3')
+      this.bank[name]=await this.ctx.decodeAudioData(await response.arrayBuffer())
+      if(name===this.track) this.roll()
+    } catch(error) {console.warn('Sound unavailable: '+name,error)}
+  }
+  // Background track: 'menu', 'match' or null.
+  tune(track) {
+    if(track===this.track) return
+    this.fade(1.1)
+    this.track=track
+    if(this.bank[track]) this.roll()
+  }
+  fade(seconds) {
+    clearTimeout(this.again)
+    if(!this.deckA) return
+    const {gain,source}=this.deckA,t=this.ctx.currentTime
+    gain.gain.cancelScheduledValues(t)
+    gain.gain.setTargetAtTime(0,t,seconds/4)
+    source.stop(t+seconds)
+    this.deckA=null
+  }
+  roll() {
+    const c=this.ctx,buffer=this.bank[this.track]
+    if(!c||!buffer) return
+    const gain=c.createGain(),source=c.createBufferSource(),t=c.currentTime
+    source.buffer=buffer
+    gain.gain.setValueAtTime(0,t)
+    gain.gain.linearRampToValueAtTime(1,t+BLEND)
+    gain.gain.setValueAtTime(1,t+buffer.duration-BLEND)
+    gain.gain.linearRampToValueAtTime(0,t+buffer.duration)
+    source.connect(gain).connect(this.score)
+    source.start()
+    this.deckA={gain,source}
+    this.again=setTimeout(()=>this.roll(),(buffer.duration-BLEND)*1000)
+  }
+  volume(value) {
+    this.music=value
+    this.score?.gain.setTargetAtTime(value,this.ctx.currentTime,.05)
+  }
+  // The announcer talks over the music, one line at a time.
+  say(name) {
+    const line=this.bank['say-'+name]
+    if(!line||!this.ctx||this.muted) return
+    const t=this.ctx.currentTime
+    if(this.talking>t+1.2) return
+    const at=Math.max(t,this.talking||0),gain=this.score.gain
+    const source=this.ctx.createBufferSource()
+    source.buffer=line
+    source.connect(this.master)
+    source.start(at)
+    this.talking=at+line.duration+.12
+    gain.setTargetAtTime(this.music*.4,at,.05)
+    gain.setTargetAtTime(this.music,this.talking,.3)
   }
   quiet(){
     if(this.motor) this.motor.gain.setTargetAtTime(0,this.ctx.currentTime,.045)
@@ -124,7 +200,7 @@ export class Sound {
     if(this.master) this.master.gain.setTargetAtTime(this.muted?0:.53,this.ctx.currentTime,.012)
   }
   emit(name,volume,pan=0,rate=1,loop=false){
-    if(!this.ctx||this.muted) return
+    if(!this.ctx||this.muted||!this.bank[name]) return
     const c=this.ctx,gain=c.createGain(),pos=c.createStereoPanner(),source=c.createBufferSource()
     gain.gain.value=volume
     pos.pan.value=pan
@@ -139,6 +215,7 @@ export class Sound {
   play(events,g,yaw) {
     if(!this.ctx||this.muted) return
     const a=g.player.unit,t=this.ctx.currentTime
+    this.air??=this.emit('ambience',.32,0,1,true)
     if(a && !a.safe && g.winner===null){
       const step=Math.floor(a.walk/stride(a)+.3),heavy=a.kind==='breaker'
       const speed=Math.min(1,Math.hypot(a.vx,a.vz)/a.speed)
@@ -151,18 +228,28 @@ export class Sound {
         this.step=step
         this.emit('step',heavy?.55:.37,step%2?.24:-.24,heavy?.75:1.02)
       }
-      this.motor.gain.setTargetAtTime(.067+.098*speed,t,.1)
+      this.motor.gain.setTargetAtTime(.05+.08*speed,t,.1)
       this.motor.rate.setTargetAtTime((heavy?.84:1)+speed*.31,t,.13)
     } else if(this.pilot) this.quiet()
-    for(const {type,a:unit,source,to,id} of events){
-      if(type==='end') this.emit('wreck',.92,0,.72)
+    for(const event of events){
+      const {type,a:unit,source,to,id}=event
+      if(type==='end') {
+        this.emit('wreck',.92,0,.72)
+        this.say(event.loser.team?'day':'night')
+      }
+      if(type==='whistle') this.say('overtime')
+      if(type==='streak') this.say(event.key)
+      if(type==='relay' && !id) {
+        this.emit(event.what,.5)
+        this.say(event.what)
+      }
       if(!a||a.safe) continue
       const self=unit===a,local=source===a
       const point=unit||to,range=point?dist(a,point):0
       const pan=point?Math.sin(direction(a,point)-yaw)*.82:0
       if(type==='shot') {
         if(self) this.emit(unit.kind,.68,.08)
-        else if(range<27 && !unit.wave && !(t<this.nextDistant)) {
+        else if(range<40 && !unit.wave && !(t<this.nextDistant)) {
           this.nextDistant=t+.085
           this.emit(unit.kind==='turret'?'runner':unit.kind,.23/(1+range*.13),pan,.87)
         }
@@ -173,10 +260,18 @@ export class Sound {
       }
       if(type==='kill'||type==='blast') {
         const major=unit?.kind==='harvester'||self
-        if(major||local||range<17 && !(t<this.nextWreck)){
+        if(major&&range<60||local||range<22 && !(t<this.nextWreck)){
           this.nextWreck=t+.43
           this.emit('wreck',major?.75:local?.41:.16,pan,major?.84:1.18)
         }
+      }
+      if(type==='jump' && self) this.emit('jump',.3)
+      if(type==='land' && self && event.speed>4) this.emit('land',Math.min(.6,event.speed*.032),0,unit.kind==='breaker'?.8:1)
+      if(type==='dash' && (self||range<16)) this.emit('dash',self?.5:.2,self?0:pan)
+      if(type==='pad' && range<30) this.emit('pad',self?.6:.3/(1+range*.1),self?0:pan)
+      if(type==='pickup' && (self||range<20)) {
+        this.emit(event.p.kind,self?.6:.18,self?0:pan)
+        if(self && event.p.kind==='overcharge') this.say('overcharge')
       }
       if((type==='delivery'||type==='escort') && !id) this.emit('relay',.25)
     }

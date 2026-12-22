@@ -1,4 +1,5 @@
-import { levels, units, routes, CLOCK, SHIFT, summary, clamp, dist, door, terminal, direction } from './game.js'
+import { levels, units, routes, CLOCK, SHIFT, summary, clamp, apart, dist, door, terminal, direction } from './game.js'
+import { travel } from './nav.js'
 import { icon } from './icons.js'
 
 const kinds=['runner','sweeper','breaker']
@@ -11,11 +12,11 @@ const sun=icon('sun'),moon=icon('moon')
 export const button=(action,content,cls='',disabled=false)=>`<button type="button" class="btn ${cls}" data-action="${action}" ${disabled?'disabled':''}><span>${content}</span></button>`
 export function home(level,records,trained) {
   return `<section class="home">
-    <div class="art"></div><div class="embers">${Array.from({length:22},(_,i)=>`<i style="--n:${i};left:${45+i*2.47}%;animation-delay:-${i*.723}s"></i>`).join('')}</div>
-    <div class="panelBack"></div><div class="seam"></div>
+    <div class="art"></div><div class="embers">${Array.from({length:22},(_,i)=>`<i style="--n:${i};left:${41+i*2.6}%;animation-delay:-${i*.723}s"></i>`).join('')}</div>
+    <div class="panelBack"></div>
     <div class="menu">
       <h1><img src="./double-shift.svg" alt="Double Shift"></h1>
-      <div class="tagline"><strong>Break the Night clock to win.</strong><div>Wreck their harvester to cut off funding. Use your pay to rent a heavy Breaker.</div></div>
+      <div class="tagline"><strong>Break the Night clock to win.</strong><div>Hold the relays, cut off their scrap, then walk a heavy Breaker through the front gate.</div></div>
       <div class="difficulty">
         <div class="dhead"><span>Bot difficulty</span><span>Best grade</span><span>Fastest win</span></div>
         ${levels.map((l,i)=>`<button type="button" class="choice ${level===i?'chosen':''}" data-action="level-${i}" aria-pressed="${level===i}"><span class="choiceIn"><b><i class="bars l${i}"><i></i><i></i><i></i></i>${l}</b>
@@ -34,9 +35,15 @@ export function tools(muted) {
     return `<button class="tool" title="${label}" aria-label="${label}" data-action="${k}">${icon(i?(document.fullscreenElement?'exit':k):muted?'mute':k)}</button>`
   }).join('')
 }
-export function pause(training){
+const slider=(key,label,value,min,max,step,text)=>`<label><span>${label}</span><input type="range" data-setting="${key}" min="${min}" max="${max}" step="${step}" value="${value}"><output>${text}</output></label>`
+export const settingText=(key,value)=>key==='fov'?Math.round(value)+'°':Math.round(value*100)+'%'
+export function pause(training,settings){
   return `<div class="curtain"><section class="dialog pause"><h2>${icon('pause')} ${training?'Training':'Shift'} paused</h2>
     ${button('resume',icon('play')+'Resume','primary')}
+    <div class="settings">
+      ${[['speed','Mouse speed',.3,3,.05],['fov','Field of view',60,105,1],['music','Music',0,1,.05]]
+        .map(([key,label,min,max,step])=>slider(key,label,settings[key],min,max,step,settingText(key,settings[key]))).join('')}
+    </div>
     ${button('how',icon('book')+'How to play')}
     ${training?button('play','Skip to match'):''}
     ${button('quit','Quit to main menu')}</section></div>`
@@ -45,41 +52,50 @@ export function help() {
   return `<div class="curtain"><section class="dialog help"><h2>${icon('book')}How to play</h2>
     <p>You’re <b class="day">Day Shift</b>. Destroy the <b class="night">purple Night clock</b> first. At ten minutes both clocks wind down. The most scrap wins a tie.</p>
     <div class="keys">
-      <kbd>W / Right click</kbd><span>Hold to move forward</span><kbd>Mouse</kbd><span>Aim</span>
-      <kbd>A / D</kbd><span>Strafe</span><kbd>S</kbd><span>Move back</span>
-      <kbd>Left click</kbd><span>Hold to fire</span><kbd>Middle / Q</kbd><span>Order escort</span>
-      <kbd>E</kbd><span>Use terminal or clock</span><kbd>Esc</kbd><span>Pause</span>
+      <kbd>W A S D</kbd><span>Move</span><kbd>Mouse</kbd><span>Aim</span>
+      <kbd>Right mouse</kbd><span>Hold to move forward</span><kbd>Left mouse</kbd><span>Hold to fire</span>
+      <kbd>Space</kbd><span>Jump</span><kbd>Shift</kbd><span>Dash. Or double-tap a direction</span>
+      <kbd>E</kbd><span>Use a terminal, relay or clock</span><kbd>Middle / Q</kbd><span>Order an escort</span>
+      <kbd>Tab</kbd><span>Scoreboard</span><kbd>Esc</kbd><span>Pause and settings</span>
     </div>
-    <h3>1 &nbsp; Cut off the scrap</h3>
-    <p>Take the free Runner up the left side. Its hits do triple damage to trucks. Wreck the purple harvester before it gets home to stop a payout and earn 40 pay.</p>
-    <h3>2 &nbsp; Back your attack</h3>
-    <p>Take command at your clock or buy screen. Spend 100 <b>team budget</b> to double the next wave. Aim at an orange minion or truck and press Q to send an escort.</p>
+    <h3>1 &nbsp; Hold the relays</h3>
+    <p>Stand in the ring at Engine, Midspan or Crane to take it. While you hold more than Night, their clock is exposed. It runs down and takes full damage. Otherwise it is braced and shrugs most hits off. You can shop at a relay you hold, and step out there after a wreck.</p>
+    <h3>2 &nbsp; Cut off the scrap</h3>
+    <p>Runners do triple damage to trucks. Wreck the purple harvester in the engine pit to stop a payout and earn 40 pay.</p>
     <h3>3 &nbsp; Break the clock</h3>
-    <p>At the orange terminal or after death, spend 60 of <b>your pay</b> on a Breaker. Follow your wave, close to 8 m and keep hitting the clock. Rentals end on death or switch.</p>
+    <p>Spend 60 of <b>your pay</b> on a Breaker. In command, spend 100 <b>team budget</b> to double the next wave. Go in together, get within 9 m and keep hitting. Rentals end on death or switch.</p>
+    <h3>Getting around</h3>
+    <p>Yellow arrows on the floor lead to your goal. Round pads throw you to higher ground. Belts by each gate carry you out. A Sweeper blast at your own feet launches you without hurting.</p>
     ${button('back',icon('back')+'Back','primary')}
     </section></div>`
 }
 const info={
-  runner:['Rivet press · 25 m','Triple damage to harvesters'],
-  sweeper:['Scrap blower · 21 m','Lob blasts into packed squads'],
-  breaker:['Pile driver · 8 m','Double damage to buildings']
+  runner:['Rivet press · 38 m','Triple damage to harvesters'],
+  sweeper:['Scrap blower · 30 m','Lob blasts into packed squads'],
+  breaker:['Pile driver · 9 m','Double damage to buildings']
 }
 export function launchTime(g) {
   const day=g.teams[0]
   return `${day.reinforced?'Reinforced wave':'Next wave'} &nbsp; ${time(g.waveIn)}`
 }
-export function buy(g,selected,portraits,killer){
+// Where the machine steps out. Relays only serve the shift that holds them.
+function exits(g,at,alive) {
+  const list=[[null,alive?'Right here':'Day base',true],...g.relays.map(r=>[r.i,r.name,r.owner===0])]
+  return `<div class="exits"><h4>Step out at</h4>${list.map(([i,name,open])=>
+    button('exit-'+(i??'base'),(open?'':icon('lock'))+name,at===i?'active':'',!open)).join('')}</div>`
+}
+export function buy(g,selected,portraits,killer,at){
   const p=g.player, cost=g.cost(selected),training=!!g.lesson
   const needsOrders=training&&!g.teams[0].reinforced
-  const tip=needsOrders?'Training 03 / 05 · Choose Take command to send extra allies. Your personal pay stays with you.':
-    training?'Training 04 / 05 · Spend 60 of your 90 pay. Select Breaker, then deploy.':
-    p.wait>0?'Wrecked by '+killer+' · Respawn in '+Math.ceil(p.wait)+'s':
+  const tip=needsOrders?'Step 3 of 5 · Choose Take command to send extra allies. Your personal pay stays with you.':
+    training?'Step 4 of 5 · Spend 60 of your pay. Select Breaker, then deploy.':
+    p.wait>0?(killer?'Wrecked by '+killer:'Lost over the edge')+' · Respawn in '+Math.ceil(p.wait)+'s':
     cost>p.pay?'Earn pay from kills and hauls. The Runner is free.':
     g.teams[0].budget>=100 && !g.teams[0].reinforced && p.pay>=60 && selected!=='sweeper'?
       'Take command to double the next wave. Rent a Breaker and follow it.':
     selected==='runner' && p.pay>=60?'You can rent a Breaker. Attack the clock with your wave.':
-    selected==='runner'?'Wreck the purple harvester for 40 pay. Stay back when you’re in range.':
-    selected==='breaker'?'Follow the wave to the Night clock. Get within 8 m.':'Clear groups of purple units to open a path.'
+    selected==='runner'?'Fast and free. Good for taking relays and wrecking the purple harvester.':
+    selected==='breaker'?'Follow the wave to the Night clock. Get within 9 m.':'Clear groups of purple units to open a path.'
   return `<section class="buy ${training?'training':''}">
     <header><h2 class="day">${sun}Day Shift <i>/</i> <span>Buy terminal</span></h2>
     ${g.started && !training?`<div id="buyWave">${launchTime(g)}</div>`:''}
@@ -103,7 +119,7 @@ export function buy(g,selected,portraits,killer){
     </div>
     <footer><div class="upgrades"><h4>Match upgrades</h4>
       ${['plating','drive'].map((k,i)=>button('upgrade-'+k,icon(i?'drive':'shield')+`<span>${cap(k)}<small>${i?'+22% speed':'+25% health'}</small></span><b>${p[k]?icon('check'):'50'}</b>`,'upgrade '+(p[k]?'owned':''),training||p[k]||p.pay<50)).join('')}
-    </div><div class="deployBtns">
+    </div>${training?'':exits(g,at,!!p.unit)}<div class="deployBtns">
       ${button('command',icon('map')+'Take command',needsOrders?'primary take':'take',training&&!needsOrders||p.wait>0)}
       ${button('deploy','Deploy'+icon('next'),'primary big',needsOrders||training && selected!=='breaker'||cost>p.pay||p.wait>0)}
     </div></footer>
@@ -112,23 +128,42 @@ export function buy(g,selected,portraits,killer){
 const meter=(percent,cls='')=>`<span class="meter ${cls}"><i style="width:${clamp(percent,0,100)}%"></i></span>`
 export function clocks(g) {
   const [d,n]=g.teams
-  if(g.lesson) return g.lesson==='orders'?'':`<div class="lesson-step">Training &nbsp; ${g.lesson==='breach'?'05':g.lesson==='return'?'02':'01'} / 05</div>`
+  if(g.lesson) return g.lesson==='orders'?'':`<div class="lesson-step">Training &nbsp; ${g.lessonStep} / 5</div>`
   const ot=g.time>=SHIFT
   return `<div class="clocks">
-    <div class="day clock">Day clock ${sun} ${meter(d.clock.hp/CLOCK*100)}<b>${Math.ceil(d.clock.hp)}</b></div>
+    <div class="day clock ${g.exposed(0)?'':'braced'}">Day clock ${sun} ${meter(d.clock.hp/CLOCK*100)}<b>${Math.ceil(d.clock.hp)}</b></div>
     <div class="timer ${ot?'danger':''}">${icon('clock')} ${time((ot?900:SHIFT)-g.time)}</div>
-    <div class="night clock"><b>${Math.ceil(n.clock.hp)}</b>${meter(n.clock.hp/CLOCK*100)} ${moon} Night clock</div>
-  </div><div class="wave">${ot?'Overtime &nbsp; / &nbsp; ':''}${g.started?'Next wave <b>'+time(g.waveIn)+'</b>':'First wave on deploy'}${d.reinforced?'<strong>Reinforced</strong>':''}</div>`
+    <div class="night clock ${g.exposed(1)?'':'braced'}"><b>${Math.ceil(n.clock.hp)}</b>${meter(n.clock.hp/CLOCK*100)} ${moon} Night clock</div>
+  </div>${posts(g)}<div class="wave">${ot?'Overtime &nbsp; / &nbsp; ':''}${g.started?'Next wave <b>'+time(g.waveIn)+'</b>':'First wave on deploy'}${d.reinforced?'<strong>Reinforced</strong>':''}</div>`
 }
-export function station(a) {
-  if(dist(a,terminal)<3.45) return 'buy'
-  if(dist(a,door)<3.6) return 'command'
-  return null
+const side=['day','night']
+// The three relays, with a bar that fills while someone is taking one.
+function posts(g) {
+  const lead=g.held(0)-g.held(1)
+  return `<div class="posts">${g.relays.map(r=>{
+    const taking=Math.abs(r.control)<1&&r.control
+    return `<span class="${r.owner===null?'':side[r.owner]} ${r.contested?'contested':''}">${r.name}${taking?`<i class="${side[r.control>0?0:1]}" style="width:${Math.abs(r.control)*100}%"></i>`:''}</span>`
+  }).join('')}${lead?`<em class="${side[lead>0?0:1]}">${lead>0?'Night':'Day'} clock exposed</em>`:''}</div>`
+}
+export function feed(list,now) {
+  return list.filter(f=>now-f.at<6).map(f=>`<div style="opacity:${Math.min(1,6-(now-f.at))}">${f.html}</div>`).join('')
+}
+export const title=a=>a.kind==='minion'?'Crawler':cap(a.kind)
+const who=a=>`<b class="${side[a.team]}">${a.seat?.name||title(a)}</b>`
+export function killLine({a,source,fell}) {
+  if(a.wave||a.kind==='clock') return ''
+  return source?who(source)+icon(fell?'fall':source.wave?'runner':source.kind)+who(a):who(a)+icon('fall')+'fell'
+}
+export const relayLine=({r,id})=>`<b class="${side[id]}">${id?'Night':'Day'}</b> took ${r.name}`
+export function scores(g) {
+  const row=s=>`<tr class="${s.human?'me':''}"><td>${s.name}</td><td>${s.unit?cap(s.unit.kind):'<i>'+Math.ceil(s.wait)+' s</i>'}</td><td>${s.kills}</td><td>${s.deaths}</td><td>${s.team?'':s.pay}</td></tr>`
+  return `<div class="scores">${g.teams.map((t,i)=>`<div class="${side[i]}"><h3>${i?moon:sun} ${i?'Night':'Day'} Shift<span>${g.held(i)} of 3 relays · Clock ${Math.ceil(t.clock.hp)}</span></h3><table>
+    <tr><th>Crew</th><th>Machine</th><th>Wrecks</th><th>Lost</th><th>${i?'':'Pay'}</th></tr>${[...t.seats].sort((a,b)=>b.kills-a.kills).map(row).join('')}</table></div>`).join('')}</div>`
 }
 export function command(g,from,placing){
   const t=g.teams[0], training=!!g.lesson, full=t.pads.every(p=>p.unit)
   return `<div id="clocks"></div><div id="markers"></div><div id="pads"></div>
-  <div class="commandInfo"><h2>${icon('map')}Command</h2><span>${training?'Training 03 / 05':g.started?'Live deck':'Pre-deployment'}</span></div>
+  <div class="commandInfo"><h2>${icon('map')}Command</h2><span>${training?'Training 3 / 5':g.started?'Live deck':'Pre-deployment'}</span></div>
   ${training?`<div class="orderLesson"><h3>${t.reinforced?'Eight allies ready':'Reinforce your wave'}</h3>
     ${t.reinforced?'Return to the buy terminal to rent a Breaker.':'Night lost a 210-credit haul. Spend 100 from your team budget to double the next wave from four to eight.'}</div>`:''}
   <div id="routeInfo"></div>
@@ -146,9 +181,10 @@ export function mapLabels(g,deck,placing){
     const {x,y}=deck.screen(p,h)
     return `<div class="pin ${cls}" style="left:${x}px;top:${y}px">${html}</div>`
   }
-  let html=pin(enginePoint,6,'Engine','nameplate')
+  let html=''
+  for(const r of g.relays) html+=pin(r,1,r.name+' relay','nameplate '+(r.owner===null?'':side[r.owner]))
   for(const team of g.teams) {
-    html+=pin(team.piles.safe,2.1,'Safe','nameplate')
+    html+=pin({...team.piles.safe,z:-52},2.1,'Safe pile','nameplate')
     for(const a of team.active||g.entities.filter(a=>a.team===team.id)) {
       if(!a.safe && (a.seat||a.kind==='harvester'||a.kind==='turret') && a.hp>0)
         html+=pin(a,a.height+.72,meter(a.hp/a.max*100),team.id?'night':'day')
@@ -166,7 +202,6 @@ export function mapLabels(g,deck,placing){
     `<b>${icon('truck')} ${cap(t.next)}</b> +${r.budget} team &nbsp;·&nbsp; +${r.pay} each ${t.truck?'':' &nbsp;·&nbsp; Back in '+Math.ceil(t.truckWait)+'s'}`
   return html
 }
-const enginePoint={x:0,z:-10}
 export function field(){
   return `<div class="vignette"></div>
     <div id="damage" aria-hidden="true"><div id="flash"></div><canvas id="splatter"></canvas></div>
@@ -177,15 +212,16 @@ export function field(){
       <path d="M88 10 100 0 112 10 100 7Z" fill="#ff5737"/>
     </svg>
     <div id="crosshair"><i></i><i></i><i></i><i></i><b></b></div>
+    <div id="feed"></div><div id="streak"></div><div id="scores"></div>
     <div id="mission"></div><div id="target"></div><div id="notice"></div><div id="interact"></div><div id="bounty"></div>
-    <div id="health"></div><div id="pay"></div>`
+    <div id="health"></div><div id="corner"><canvas id="radar"></canvas><div id="pay"></div></div>`
 }
 export function fieldLabels(g,deck,look,goal){
   const player=g.player.unit, t=g.teams[0]
   let out=''
   const label=(a,h,text,cls,force=false)=>{
     const {x,y,visible}=deck.screen(a,h)
-    if(visible && x>55 && x<innerWidth-55 && y>78 && y<innerHeight-74)
+    if(visible && x>55 && x<innerWidth-55 && y>(Math.abs(x-innerWidth/2)<innerWidth*.3?innerHeight*.17:78) && y<innerHeight-74)
       out+=`<span class="pin label ${cls}" style="left:${x}px;top:${y}px">${text}</span>`
     else if(force) {
       const right=Math.sin(direction(player,a)-look.yaw)>0
@@ -200,34 +236,39 @@ export function fieldLabels(g,deck,look,goal){
       const title=warn?'Harvester hit':escorted?'Escorted':!a.phase?'Harvester':cap(a.route)+' haul'
       if(d<18||warn||escorted) label(a,a.height+.65,(warn?icon('warning'):a.wave?'':icon('truck'))+title+(warn?meter(a.hp/a.max*100):''), warn?'warning':'day',warn)
     }
-    if(a.team && a.seat && d<28) label(a,a.height+.41,meter(a.hp/a.max*100),'night foe')
+    if(a.team && a.seat && d<42 && (d<9 || g.sight(player,a))) label(a,a.height+.41,meter(a.hp/a.max*100),'night foe')
+    if(!a.team && a.seat && d<26 && Math.cos(direction(player,a)-look.yaw)>.94) label(a,a.height+.5,a.seat.name,'day mate')
   }
-  if(!g.lesson && !goal.shop && dist(player,terminal)<12) label(terminal,3.44,'Buy terminal','day')
-  if(!g.lesson && dist(player,door)<12) label(door,3.94,'Take command','day')
+  if(!g.lesson && goal.target!==terminal && apart(player,terminal)<14) label(terminal,3.44,'Buy terminal','day')
+  if(!g.lesson && apart(player,door)<14) label(door,3.94,'Take command','day')
+  for(const r of g.relays) if(!g.lesson && r!==goal.target && dist(player,r)<60) label(r,5.6,r.name,r.owner===null?'plain':side[r.owner])
+  for(const p of g.pickups) if(p.ready>g.time && p.ready-g.time<10 && apart(player,p)<9) label(p,1.2,Math.ceil(p.ready-g.time)+' s','plain')
   if(goal.target) out+=waypoint(player,goal.target,deck,look)
   return out
 }
 
 function waypoint(player,target,deck,look) {
-  const truck=target.kind==='harvester',shop=target===terminal
-  const name=shop?'Buy terminal':truck?'Night harvester':target.team?'Night clock':'Day clock'
-  const d=Math.ceil(Math.max(0,dist(player,target)-target.radius))
-  const pt=deck.screen(target,truck?3.3:shop?3.5:9.8)
-  const mid=deck.screen(target,truck?1.55:shop?1.5:4)
-  const w=innerWidth,h=innerHeight, side=Math.sin(direction(player,target)-look.yaw)
+  const truck=target.kind==='harvester',shop=target===terminal,relay=!target.kind&&!shop
+  const name=shop?'Buy terminal':relay?target.name+' relay':truck?'Night harvester':target.team?'Night clock':'Day clock'
+  const straight=Math.max(0,dist(player,target)-target.radius)
+  const d=Math.ceil(straight<30?straight:Math.min(999,travel(player,target)||straight))
+  const pt=deck.screen(target,truck?3.3:shop?3.5:relay?5.4:19.6)
+  const mid=deck.screen(target,truck?1.55:shop?1.5:relay?3:8)
+  const w=innerWidth,h=innerHeight, turn=Math.sin(direction(player,target)-look.yaw)
   const edge=!mid.visible||mid.x<.09*w||mid.x>.91*w
-  const vertical=!edge && (mid.y<.12*h || mid.y>.87*h)
-  const x=edge?(side>0?.905:.095)*w:mid.x
-  const y=edge?.44*h:vertical?(mid.y<h*.5?.18:.78)*h:clamp(pt.y-35,.18*h,.74*h)
-  const arrow=edge?side>0?'▶':'◀':vertical&&mid.y<h*.5?'▲':'▼'
+  const vertical=!edge && (mid.y<.16*h || mid.y>.87*h)
+  const x=edge?(turn>0?.905:.095)*w:mid.x
+  const y=edge?.44*h:vertical?(mid.y<h*.5?.22:.78)*h:clamp(pt.y-35,.22*h,.74*h)
+  const arrow=edge?turn>0?'▶':'◀':vertical&&mid.y<h*.5?'▲':'▼'
   const hp=target.max?meter(target.hp/target.max*100):''
-  return `<div class="waypoint pin ${target.team?'night':'day'}" style="left:${x}px;top:${y}px">
-    <b>${icon(shop?'pay':truck?'truck':'clock')} ${name} &nbsp; ${d} m</b>${hp}<i>${arrow}</i></div>`
+  const tone=relay?target.owner===null?'plain':side[target.owner]:target.team?'night':'day'
+  return `<div class="waypoint pin ${tone}" style="left:${x}px;top:${y}px">
+    <b>${icon(shop?'pay':truck?'truck':relay?'relay':'clock')} ${name}${d>1?` &nbsp; ${d} m`:''}</b>${hp}<i>${arrow}</i></div>`
 }
 export function stub(g) {
   if(g.lesson) return `<div class="curtain"><section class="dialog finish">
-    <h2>Training complete</h2><p>You stopped a <b>210-credit haul</b>, doubled your wave and broke the Night clock.</p>
-    <p>In a match, start as a Runner. Once you have 60 pay, rent a Breaker at the orange terminal or after you respawn. Follow your wave to the purple clock.</p>
+    <h2>Training complete</h2><p>You stopped a <b>210-credit haul</b>, took a relay, doubled your wave and broke the Night clock.</p>
+    <p>In a match, start as a Runner and take the relays with your crew. Once you have 60 pay, rent a Breaker at a relay you hold or after a wreck. Follow your wave through the purple gate.</p>
     <div class="homeBtns">${button('play','Play '+levels[g.difficulty],'primary')}${button('quit','Main menu')}</div>
     </section></div>`
   const {win,field,orders,grade}=summary(g),s=g.stats
@@ -237,9 +278,9 @@ export function stub(g) {
     <div class="stubWrap"><div class="stub">
       <h2>Shift pay stub</h2><div>${levels[g.difficulty]} &nbsp; / &nbsp; ${time(g.time)}</div>
       <h3>Field ${field?icon('check'):''}</h3>
-      ${line('Unit kills',s.kills)}${line('Enemy clock damage',Math.floor(s.damage)+' / '+CLOCK)}${line('Harvesters wrecked',s.wrecks)}${line('Night budget denied',s.denied)}
+      ${line('Rival crew wrecked',s.kills+' <small>best run '+s.best+'</small>')}${line('Enemy clock damage',Math.floor(s.damage)+' / '+CLOCK)}${line('Harvesters wrecked',s.wrecks)}${line('Night budget denied',s.denied)}
       <h3>Your orders ${orders?icon('check'):''}</h3>
-      ${line('Hauls delivered',s.hauls)}${line('Turret kills',s.turretKills)}
+      ${line('Relays taken',s.relays)}${line('Hauls delivered',s.hauls)}${line('Turret kills',s.turretKills)}
       <div class="grade">Shift grade <b>${grade}</b></div>
     </div><div>${button('play','Rematch','primary')}${button('quit','Main menu')}</div></div>
   </section>`

@@ -6,5 +6,5 @@ set -eu
 mkdir -p release
 cd dist
 test -s index.html
-zip -Xqr - index.html assets models salvage.png double-shift.svg NOTICES.txt > ../release/double-shift-web.zip
+zip -Xqr - index.html assets models textures audio title.webp double-shift.svg NOTICES.txt > ../release/double-shift-web.zip
 unzip -tq ../release/double-shift-web.zip

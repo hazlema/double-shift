@@ -1,4 +1,6 @@
 node_modules/
+# Full-size generated originals. art/openart.md says how to get them back.
+art/openart/
 dist/
 __pycache__/
 *.blend*

@@ -7,10 +7,12 @@ sys.path.insert(0,str(ROOT))
 from mesh import Model
 out=ROOT.parent/'public'/'models'
 out.mkdir(exist_ok=True,parents=True)
-neutral='engine pile deck rail rock gantry'.split()
+neutral='engine pile rail rock gantry relay launch kit amp cache rib crane'.split()
 teams='runner sweeper breaker minion turret clock harvester terminal pad'.split()
 arms='runner_arm sweeper_arm breaker_arm'.split()
-for name in neutral+teams+arms:
+# Pass names after -- to rebuild only those.
+only=sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else []
+for name in only or neutral+teams+arms:
     for i,team in enumerate(['ff711b','9555ed'] if name in teams else ['ff711b']):
         model=Model(size=1,team=team)
         importlib.import_module(name).build(model)

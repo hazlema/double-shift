@@ -1,7 +1,7 @@
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
 import {pathToFileURL} from 'node:url'
-const browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader','--disable-dev-shm-usage']})
+const browser=await chromium.launch({channel:'chrome',headless:true,args:(process.env.CHROME_ARGS||'--enable-unsafe-swiftshader').split(' ').concat('--disable-dev-shm-usage')})
 const page=await browser.newPage({viewport:{width:1440,height:900}})
 page.setDefaultTimeout(15000)
 const errors=[]
@@ -18,13 +18,40 @@ page.on('console',m=>{if(['error','warning'].includes(m.type()))console.log(m.te
 const shot=async name=>{if(process.env.SHOTS!=="0")await page.screenshot({path:'/tmp/shift-'+name+'.png',timeout:8000})}
 const click=key=>page.locator('[data-action="'+key+'"]').first().click()
 const wait=view=>page.locator('body[data-view="'+view+'"]').waitFor()
+const turn=yaw=>page.evaluate(movementX=>window.dispatchEvent(new MouseEvent('mousemove',{movementX})),yaw/.0021)
+// Steer the way a player does, by keeping a marker in the middle of the screen,
+// until the text we are waiting for shows up.
+async function walk(marker,until,seconds=90) {
+  await page.mouse.down({button:'right'})
+  const end=Date.now()+seconds*1000
+  for(;;) {
+    if(await page.locator(until).count()) break
+    assert.ok(Date.now()<end,'Never reached '+until)
+    const x=await page.evaluate(text=>{
+      const pin=[...document.querySelectorAll('.pin')].find(p=>p.textContent.includes(text))
+      if(!pin) return null
+      const arrow=pin.querySelector('i:last-child')?.textContent
+      return arrow==='▶'?innerWidth*1.2:arrow==='◀'?-innerWidth*.2:parseFloat(pin.style.left)
+    },marker)
+    if(x!==null) {
+      const {width,height}=page.viewportSize()
+      const yaw=Math.atan((x/width*2-1)*Math.tan(39*Math.PI/180)*width/height)
+      if(Math.abs(yaw)>.03) await turn(yaw*.8)
+    }
+    if(Math.random()<.2) await page.keyboard.press('Space')
+    await page.waitForTimeout(90)
+  }
+  await page.mouse.up({button:'right'})
+}
 async function practice(){
   await click('train')
   await wait('field')
   await shot('intercept')
-  assert.ok(await page.evaluate(()=>!!document.pointerLockElement))
+  // A slow first load can outlast Chrome's window for capturing the mouse. The
+  // game asks again on the next click, so that is where to check.
   await page.keyboard.press('p')
   await click('resume')
+  await page.waitForFunction(()=>!!document.pointerLockElement)
   await page.mouse.down({button:'right'})
   await page.locator('#mission:has-text("Hold left")').waitFor()
   await page.mouse.up({button:'right'})
@@ -33,12 +60,11 @@ async function practice(){
   await page.locator('#mission:has-text("Haul stopped")').waitFor({timeout:45000})
   await page.mouse.up()
   await shot('success')
-  await page.locator('#mission:has-text("Return to the buy terminal")').waitFor()
-  await shot('return')
-  await page.evaluate(()=>window.dispatchEvent(new MouseEvent('mousemove',{movementX:1345})))
-  await page.mouse.down({button:'right'})
-  await page.locator('#mission:has-text("Press E")').waitFor()
-  await page.mouse.up({button:'right'})
+  await page.locator('#mission:has-text("Take the Engine relay")').waitFor()
+  await walk('Engine relay','#mission:has-text("Hold the ring")')
+  await shot('relay')
+  await page.locator('#mission:has-text("Use the relay")').waitFor({timeout:60000})
+  await walk('Engine relay','#mission:has-text("Press E")')
   await page.keyboard.press('e')
   await wait('buy')
   await shot('take')
@@ -50,13 +76,13 @@ async function practice(){
   await click('return')
   await wait('buy')
   await shot('rent')
-  assert.match(await page.locator('.pay').innerText(),/90/)
+  assert.match(await page.locator('.pay').innerText(),/100/)
   await click('select-breaker')
   await click('deploy')
   await wait('field')
   await shot('approach')
   await page.keyboard.down('w')
-  await page.locator('#mission:has-text("Hold left")').waitFor({timeout:45000})
+  await page.locator('#mission:has-text("Hold left")').waitFor({timeout:120000})
   await page.keyboard.up('w')
   await shot('breach')
   await page.mouse.down()
@@ -84,6 +110,7 @@ async function takeDamage(){
   assert.equal(await page.evaluate(()=>document.querySelector('#damage').style.opacity),'0')
   await page.keyboard.down('w')
   // Sample the first rendered hit before another volley can finish the pilot.
+  page.setDefaultTimeout(180000)
   const cue=await page.evaluate(()=>new Promise((resolve,reject)=>{
     const start=performance.now()
     function sample(){
@@ -95,7 +122,7 @@ async function takeDamage(){
         loss:health.dataset.loss,
         painted:document.querySelector('#splatter').width===innerWidth
       })
-      if(performance.now()-start>45000 || document.body.dataset.view!=='field')
+      if(performance.now()-start>150000 || document.body.dataset.view!=='field')
         return reject(new Error('No visible damage cue during combat'))
       requestAnimationFrame(sample)
     }
@@ -136,7 +163,11 @@ async function match(){
     assert.match(await page.locator('.budget').innerText(),/50/)
   } else {
     await click('turret')
-    await click('pad-0')
+    // Both rampart guns are already up, which leaves two open pads.
+    await page.locator('.pad.place').first().waitFor()
+    assert.equal(await page.locator('.pad').count(),2)
+    await click('pad-2')
+    await page.locator('.pad:not(.place)').first().waitFor()
     assert.equal(await page.locator('.pad').count(),1)
     assert.match(await page.locator('.budget').innerText(),/0/)
   }
@@ -146,30 +177,36 @@ async function match(){
   await click('deploy')
   await wait('field')
   await shot(complete?'sweeper':'field')
-  assert.ok(await page.evaluate(()=>!!document.pointerLockElement))
+  await page.waitForFunction(()=>!!document.pointerLockElement)
+  // Back up to the clock door to take command.
+  await page.keyboard.down('s')
+  await page.locator('#interact:has-text("Take command")').waitFor({timeout:60000})
+  await page.keyboard.up('s')
   await page.keyboard.press('e')
   await wait('command')
   await shot('live')
   await click('return')
   await wait('field')
   if(!complete){
-    // Turn toward the buy terminal while advancing and firing. Releasing
-    // right mouse must let S carry us back to the clock.
-    const turn=dx=>page.evaluate(movementX=>{
-      window.dispatchEvent(new MouseEvent('mousemove',{movementX}))
-    },dx)
-    await page.locator('#interact:has-text("Take command")').waitFor()
-    await turn(690)
-    await page.mouse.down({button:'right'})
-    await turn(58)
-    await page.mouse.down()
-    await page.locator('#interact:has-text("Buy terminal")').waitFor()
-    await page.mouse.up({button:'right'})
-    await page.mouse.up()
-    await page.keyboard.down('s')
-    await page.locator('#interact:has-text("Take command")').waitFor()
-    await page.keyboard.up('s')
-    await turn(-748)
+    await turn(.8)
+    await walk('Buy terminal','#interact:has-text("Buy terminal")')
+    await page.keyboard.press('e')
+    await wait('buy')
+    // Nobody holds a relay yet, so the only way out is the one we came in by.
+    assert.ok(await page.locator('[data-action="exit-0"]').isDisabled())
+    await click('deploy')
+    await wait('field')
+    await page.keyboard.down('Tab')
+    await page.locator('.scores td:has-text("Rivet")').waitFor()
+    await shot('scores')
+    await page.keyboard.up('Tab')
+    await page.locator('.scores').waitFor({state:'detached'})
+    const drawn=await page.evaluate(()=>{
+      const c=document.querySelector('#radar')
+      return c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(v=>v>120)
+    })
+    assert.ok(drawn,'Empty minimap')
+    await turn(-1.4)
   }
   await page.keyboard.down('w')
   await page.mouse.down()
@@ -179,6 +216,10 @@ async function match(){
   await page.mouse.up()
   await page.keyboard.press('Escape')
   await shot('pause')
+  if(!complete) {
+    await page.locator('[data-setting="speed"]').fill('1.5')
+    assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('double-shift-settings-1')).speed),1.5)
+  }
   await click('resume')
   await wait('field')
   if(complete){

@@ -21,6 +21,11 @@ const drawings={
   truck:'<path d="M2 5h12v11H2zM14 9h5l3 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>',
   medal:'<path d="m5 2 5 8m9-8-5 8M9 2l3 5 3-5"/><circle cx="12" cy="15.6" r="6"/>',
   warning:'<path d="M12 2 1 21h22zM12 9v4m0 4v.1"/>',
+  relay:'<path d="M12 9v12M8 21h8M7.5 12.5a6 6 0 0 1 0-9M16.5 3.500a6 6 0 0 1 0 9M4.500 15a10 10 0 0 1 0-14M19.500 1a10 10 0 0 1 0 14"/><circle cx="12" cy="8" r="2.2" fill="currentColor"/>',
+  fall:'<path d="M12 2v15m-6-6 6 6 6-6M4 22h16"/>',
+  runner:'<path d="M2 9h13l2-2h5v5h-5l-1 2H9l-2 5H3l2-6H2z" fill="currentColor" stroke="none"/>',
+  sweeper:'<circle cx="14" cy="10" r="7"/><path d="M2 21q3-7 8-7M14 7v3l2 2"/>',
+  breaker:'<path d="M3 3h11v6H3zM8 9v5M4 14h8l-1 7H5zM17 5l4-3M17 8h5M17 11l4 3"/>',
   pause:'<path d="M8 4v16m8-16v16" stroke-width="5"/>',
 }
 export function icon(name) {
