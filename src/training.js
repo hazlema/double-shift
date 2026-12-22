@@ -16,6 +16,8 @@ export class Training extends Match {
     this.restart()
     this.player.unit.yaw=direction(this.player.unit,truck)
   }
+  // No shields in practice. The breach is about the Breaker.
+  exposed() { return true }
   // Which of the five steps the banner shows.
   get lessonStep() {
     const key={salvage:'intercept',shop:'orders',orders:this.teams[0].reinforced?'rent':'orders'}[this.lesson]||this.lesson

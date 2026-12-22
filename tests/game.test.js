@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Match, DT, CLOCK, WAVE, SHIFT, BRACED, CAPTURE, DRAIN_FLOOR, boosts, repairs, routes, summary, units } from '../src/game.js'
+import { Match, DT, CLOCK, WAVE, SHIFT, WARMUP, QUOTA, SALVAGE, GUARD, CAPTURE, boosts, repairs, routes, summary, units } from '../src/game.js'
 import { VOID } from '../src/map.js'
 import { play } from './balance.js'
 
@@ -177,12 +177,12 @@ test('the human commander owns spending and haul routing while visiting',()=>{
   assert.equal(t.reinforced,true)
   assert.equal(t.budget,250)
 })
-test('Easy skips hunting, upgrades and rampart guns, Hard guards its Engine run, Day stays Normal',()=>{
+test('Easy skips hunting, upgrades and rampart guns, Hard guards its Engine run, Day never tops Normal',()=>{
   for(const level of [0,1,2]){
     const g=fresh(level)
     g.step()
     const [d,n]=g.teams
-    assert.equal(d.level,1)
+    assert.equal(d.level,level?1:0)
     assert.equal(n.seats[0].plating,level!==0)
     assert.equal(d.pads.filter(p=>p.unit).length,2)
     assert.equal(n.pads.filter(p=>p.unit).length,level?2:0)
@@ -305,22 +305,119 @@ test('a relay fills for whoever stands in it, freezes while contested, and pays 
   for(let i=0;i<12/DT;i++) g.capture()
   assert.equal(r.owner,1)
 })
-test('leading on relays exposes the enemy clock and drains it, but never finishes it',()=>{
+test('a clock is shielded until the other shift leads on relays, and never opens early',()=>{
   const g=fresh(),[d,n]=g.teams
-  g.hit(n.clock,g.player.unit,100)
-  assert.equal(n.clock.hp,CLOCK-100*.6*BRACED)
-  n.clock.hp=CLOCK
+  const shoot=()=>{const before=n.clock.hp;g.hit(n.clock,g.player.unit,100);return Math.round(before-n.clock.hp)}
   g.relays[0].owner=0
+  g.time=WARMUP-1
+  assert.equal(shoot(),0)
+  assert.equal(g.stats.damage,0)
+  g.time=WARMUP
   assert.ok(g.exposed(1) && !g.exposed(0))
-  g.hit(n.clock,g.player.unit,100)
-  assert.equal(n.clock.hp,CLOCK-60)
-  d.active=n.active=[]
-  n.clock.hp=DRAIN_FLOOR+1
-  for(let i=0;i<600;i++) g.capture()
-  assert.equal(n.clock.hp,DRAIN_FLOOR)
-  assert.equal(d.clock.hp,CLOCK)
+  assert.equal(shoot(),60)
   g.relays[1].owner=1
   assert.ok(!g.exposed(1) && !g.exposed(0))
+  assert.equal(shoot(),0)
+  g.relays[2].owner=1
+  assert.ok(!g.exposed(1) && g.exposed(0))
+  g.time=SHIFT
+  assert.ok(g.exposed(1) && g.exposed(0))
+  assert.equal(d.clock.hp,CLOCK)
+})
+test('a shield calls out once each time it drops or comes back',()=>{
+  const g=fresh(),calls=[]
+  alone(g,g.player.unit)
+  g.entities.push(...g.teams.map(t=>t.clock))
+  const run=n=>{for(let i=0;i<n;i++) {g.step();calls.push(...g.events.splice(0).filter(e=>e.type==='shield').map(e=>[e.id,e.open]))}}
+  g.relays[0].owner=0;g.relays[0].control=1
+  run(30)
+  assert.deepEqual(calls,[])
+  g.ticks=WARMUP/DT-10
+  run(60)
+  assert.deepEqual(calls,[[1,true]])
+  g.relays[1].owner=1;g.relays[1].control=-1
+  run(60)
+  assert.deepEqual(calls,[[1,true],[1,false]])
+})
+test('the clock tower hits harder with every shot, until its shield drops',()=>{
+  const g=fresh(),me=g.player.unit,n=g.teams[1]
+  alone(g,me)
+  g.entities.push(n.clock)
+  const edge=n.clock.x-n.clock.radius-GUARD.reach
+  // Hold still at x for a while and list the damage taken from the tower.
+  const stand=(x,seconds,more={})=>{
+    const hits=[]
+    for(let i=0;i<seconds/DT;i++) {
+      Object.assign(me,{x,y:0,z:0,vx:0,vz:0,hp:me.max,shield:0,...more})
+      g.strike(n);g.time+=DT
+      hits.push(...g.events.splice(0).filter(e=>e.type==='hit' && e.source===n.clock).map(e=>e.damage))
+    }
+    return hits
+  }
+  assert.deepEqual(stand(edge-1,3),[])
+  assert.deepEqual(stand(edge+1,3),[0,1,2,3].map(i=>GUARD.damage+GUARD.heat*i))
+  // Backing out resets it. A fresh machine is safe for a moment.
+  assert.deepEqual(stand(edge-1,1),[])
+  assert.deepEqual(stand(edge+1,.5),[GUARD.damage])
+  assert.deepEqual(stand(edge+1,2,{shield:Infinity}),[])
+  g.time=WARMUP;g.relays[0].owner=0
+  assert.deepEqual(stand(edge+1,3),[])
+})
+test('the clock tower cannot see through walls or shoot its own shift',()=>{
+  const g=fresh(),n=g.teams[1],me=g.player.unit
+  const friend=g.add(n,'runner',n.clock.x-12,0,{seat:n.seats[0]})
+  alone(g,friend)
+  g.entities.push(n.clock)
+  for(let i=0;i<120;i++) g.strike(n)
+  assert.equal(friend.hp,friend.max)
+  alone(g,me)
+  g.entities.push(n.clock)
+  Object.assign(me,{x:n.clock.x-12,y:0,z:0,shield:0})
+  g.sight=()=>false
+  for(let i=0;i<120;i++) g.strike(n)
+  assert.equal(me.hp,me.max)
+})
+test('relays, hauls and crew wrecks fill the quota, but the guns do not',()=>{
+  const g=fresh(),[d,n]=g.teams,me=g.player.unit
+  const gain=act=>{const before=d.scrap;act();return d.scrap-before}
+  const foe=(kind,more)=>g.add(n,kind,0,0,more)
+  assert.equal(gain(()=>g.hit(foe('runner',{seat:n.seats[0]}),me,999)),SALVAGE.crew)
+  assert.equal(gain(()=>g.hit(n.truck,me,9999)),SALVAGE.harvester)
+  assert.equal(gain(()=>g.hit(foe('minion',{wave:1}),me,999)),0)
+  assert.equal(gain(()=>g.hit(foe('runner',{seat:n.seats[1]}),d.clock,999)),0)
+  assert.equal(gain(()=>g.hit(foe('runner',{seat:n.seats[2]}),g.mount(d,0),999)),0)
+  d.active=n.active=[]
+  g.relays[0].owner=g.relays[1].owner=0
+  assert.equal(gain(()=>{for(let i=0;i<10/DT;i++) {g.ticks++;g.capture()}}),2*10*SALVAGE.relay)
+  assert.equal(n.scrap,0)
+})
+test('meeting the scrap quota ends the match, with one warning on the way',()=>{
+  const g=fresh(),[d,n]=g.teams,calls=[]
+  alone(g,g.player.unit)
+  g.entities.push(d.clock,n.clock)
+  g.turnIn(n,QUOTA*.75-1)
+  g.turnIn(n,1)
+  g.turnIn(n,1)
+  calls.push(...g.events.splice(0).filter(e=>e.type==='quota'))
+  assert.deepEqual(calls.map(e=>e.id),[1])
+  frames(g,2)
+  assert.equal(g.winner,null)
+  // The clocks have no say in it.
+  d.scrap=QUOTA;n.scrap=QUOTA-1;d.clock.hp=10
+  g.step()
+  assert.equal(g.winner,0)
+  assert.equal(g.how,'quota')
+  assert.equal(g.events.find(e=>e.type==='end').loser,n.clock)
+})
+test('breaking a clock beats any amount of scrap',()=>{
+  const g=fresh(),[d,n]=g.teams
+  g.time=WARMUP;g.ticks=WARMUP/DT
+  g.relays[0].owner=0;g.relays[0].control=1
+  n.scrap=QUOTA+500
+  g.hit(n.clock,g.player.unit,1e6)
+  g.step()
+  assert.equal(g.winner,0)
+  assert.equal(g.how,'clock')
 })
 test('you can step out at a relay you hold, and nowhere else',()=>{
   const g=fresh(),p=g.player
@@ -421,9 +518,14 @@ test('bots use every route, keep their feet, and never walk off with nobody chas
 })
 test('Normal closes before overtime in most active matches and punishes going idle',()=>{
   const active=[1,2,3,5,6,7].map(seed=>play(1,seed))
-  assert.ok(active.filter(r=>r.win).length>=4)
-  assert.ok(active.filter(r=>r.win && r.time<SHIFT).length>=3)
+  assert.ok(active.filter(r=>r.win).length>=3)
+  assert.ok(active.filter(r=>r.time<SHIFT).length>=5)
   assert.equal(play(1,1,'idle').win,false)
+})
+test('playing the objectives beats rushing the clock from the side',()=>{
+  const wins=style=>[1,2,3,4,5,6].filter(seed=>play(2,seed,style).win).length
+  const rush=wins('rush'),push=wins('push')
+  assert.ok(push>=rush+2,`${push} wins on objectives, ${rush} by rushing`)
 })
 test('every difficulty plays through to a result',()=>{
   for(const level of [0,2]) {

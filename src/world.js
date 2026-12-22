@@ -1,7 +1,8 @@
 // Turns the map data into scenery. Collision boxes become textured, pre-lit
 // geometry here, so a wall you can see is always a wall you can hit.
 import * as T from 'three'
-import { solids, relays, pads, belts, pickups, engine, pile, base, near, ray, floor, top } from './map.js'
+import { solids, relays, pads, belts, pickups, engine, pile, base, flip, near, ray, floor, top } from './map.js'
+import { GUARD, units } from './game.js'
 
 export const teamColor=['#f6a24c','#bb87f6']
 export const textures={}
@@ -495,6 +496,38 @@ export function buildWorld(scene,kit) {
     const light=halo(scene,0xffffff,r.x,r.y+3.45,r.z,3.4)
     return {track,fill,beam,light}
   })
+  // The clock shields: a dome you can see from the middle of the map, and a line
+  // on the floor where the tower starts shooting.
+  const shell=new T.SphereGeometry(1,64,32,0,Math.PI*2,0,Math.PI/2)
+  const domes=[0,1].map(team=>{
+    const at=flip(base.clock,team),reach=units.clock.radius+GUARD.reach
+    const dome=new T.Mesh(shell,new T.ShaderMaterial({
+      uniforms:{hue:{value:new T.Color(teamColor[team])},power:{value:0},clock:{value:0}},
+      vertexShader:`varying vec3 n,eye,at;
+        void main(){
+          vec4 p=modelViewMatrix*vec4(position,1.);
+          n=normalize(normalMatrix*normal);eye=normalize(-p.xyz);at=position;
+          gl_Position=projectionMatrix*p;
+        }`,
+      fragmentShader:`uniform vec3 hue;uniform float power,clock;varying vec3 n,eye,at;
+        void main(){
+          float rim=pow(1.-abs(dot(normalize(n),normalize(eye))),2.6);
+          float turn=atan(at.z,at.x)*7.6394;
+          float ribs=smoothstep(.93,1.,abs(sin(turn)))*.22+smoothstep(.94,1.,abs(sin(asin(at.y)*12.)))*.22;
+          float sweep=pow(fract(at.y*1.4-clock*.16),14.)*.3;
+          float foot=pow(1.-at.y,18.)*.5;
+          gl_FragColor=vec4(hue*(.05+rim*.62+(ribs+sweep)*(.35+rim)+foot)*power,1.);
+          #include <colorspace_fragment>
+        }`,
+      transparent:true,depthWrite:false,blending:T.AdditiveBlending}))
+    dome.position.set(at.x,0,at.z)
+    dome.scale.setScalar(reach)
+    const line=new T.Mesh(new T.RingGeometry(reach-.3,reach,128),flat(teamColor[team]))
+    line.rotation.x=-Math.PI/2
+    line.position.set(at.x,.06,at.z)
+    scene.add(dome,line)
+    return {dome,line,power:0}
+  })
   const calm=new T.Color('#cfe0ea'),hues=teamColor.map(c=>new T.Color(c)),mix=new T.Color()
   let clock=0
   return {
@@ -515,6 +548,16 @@ export function buildWorld(scene,kit) {
         plate.material.opacity=ready?.55:.14
         o.rotation.y=clock*1.5+i
         o.position.y=light.position.y=y+Math.sin(clock*2+i)*.13
+      })
+      domes.forEach((d,i)=>{
+        const c=g.teams[i].clock,up=g.winner===null&&!g.exposed(i)
+        d.power+=((up?1:0)-d.power)*Math.min(1,dt*3.5)
+        d.dome.visible=d.line.visible=d.power>.01
+        const {power,clock:beat}=d.dome.material.uniforms
+        // Shots that bounce off make it flare.
+        power.value=d.power*(map?.5:.8)*(1+2*Math.max(0,1-(g.time-c.hitAt)*4))
+        beat.value=clock
+        d.line.material.opacity=d.power*.8
       })
       posts.forEach(({track,fill,beam,light},i)=>{
         const r=g.relays[i],hue=r.owner===null?calm:hues[r.owner]

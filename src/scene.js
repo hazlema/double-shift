@@ -118,9 +118,11 @@ const greyCube=new T.BoxGeometry(1,1,1)
 greyCube.setAttribute('color',new T.Float32BufferAttribute(new Array(72).fill(.24),3))
 const flat={}
 function basic(color) {return flat[color]??=new T.MeshBasicMaterial({color})}
-function trace(a,b,r,col){
+const glows={}
+function glow(color) {return glows[color]??=new T.MeshBasicMaterial({color,transparent:true,opacity:.42,depthWrite:false,blending:T.AdditiveBlending})}
+function trace(a,b,r,paint){
   const from=new T.Vector3(a.x,a.y,a.z),to=new T.Vector3(b.x,b.y,b.z)
-  const o=new T.Mesh(sparkGeo,basic(col))
+  const o=new T.Mesh(sparkGeo,paint)
   o.position.copy(from).lerp(to,.5)
   o.scale.set(r,r,from.distanceTo(to))
   o.lookAt(to)
@@ -343,7 +345,7 @@ export class Deck {
         parts.armR.position.x=.44+(parts.armL?.43:-.19)*recoil
         if(parts.armL) parts.armL.position.x=parts.armR.position.x
       }
-      const flash=Math.max(0,1-(g.time-a.hitAt)*9)
+      const flash=a.kind==='clock'&&!g.exposed(a.team)?0:Math.max(0,1-(g.time-a.hitAt)*9)
       const safe=a.shield>g.time?.14+.1*Math.sin(g.time*22):0
       paint.emissive.setRGB(flash*.16+safe*.35,flash*.074+safe*.6,flash*.02+safe*.8)
       if(a.seat) {
@@ -420,7 +422,18 @@ export class Deck {
     const o=this.halo(this.scene,color,point.x,point.y,point.z,size)
     this.fx.push({o,ttl,light:ttl})
   }
-  effects(events,field) {
+  // Beams stop short of the lens at either end.
+  beam(from,to,size,paint,ttl,field) {
+    const near=p=>field?Math.max(0,2.2-this.camera.position.distanceTo(p)):0
+    const p0=new T.Vector3(from.x,from.y,from.z),p1=new T.Vector3(to.x,to.y,to.z)
+    const along=p1.clone().sub(p0),length=along.length(),head=near(p0),tail=near(p1)
+    if(length<=head+tail+.5) return
+    along.normalize()
+    const o=trace(p0.addScaledVector(along,head),p1.addScaledVector(along,-tail),size,paint)
+    this.fx.push({o,ttl})
+    this.scene.add(o)
+  }
+  effects(g,events,field) {
     const eyeOn=p=>Math.hypot(p.x-this.camera.position.x,p.z-this.camera.position.z)
     for(const e of events) {
       const {type,a,from,to}=e,self=a?.seat?.human
@@ -431,17 +444,25 @@ export class Deck {
           start.x=p.x;start.y=p.y;start.z=p.z
         }
         if(a.wave || !self && Math.round(a.shotAt/a.period)%3) continue
-        // Stop short of the lens at either end.
-        const near=p=>field?Math.max(0,2.2-this.camera.position.distanceTo(p)):0
-        const p0=new T.Vector3(start.x,start.y,start.z),p1=new T.Vector3(to.x,to.y,to.z)
-        const along=p1.clone().sub(p0),length=along.length(),head=near(p0),tail=near(p1)
-        if(length>head+tail+.5) {
-          along.normalize()
-          const line=trace(p0.addScaledVector(along,head),p1.addScaledVector(along,-tail),a.kind==='breaker'?.045:.016,a.team?'#c99efa':'#fbd398')
-          this.fx.push({o:line,ttl:.072})
-          this.scene.add(line)
-        }
+        this.beam(start,to,a.kind==='breaker'?.045:.016,basic(a.team?'#c99efa':'#fbd398'),.072,field)
         if(self || eyeOn(to)<70) this.burst(to,3,'#ffad4c',.58)
+      }
+      if(type==='strike') {
+        // A white core inside a team coloured beam, from the clock face.
+        // At your own feet, so it never fills the lens.
+        const end=e.target.seat?.human?{...to,y:e.target.y+.1}:to
+        this.beam(from,end,.3,glow(teamColor[a.team]),.18,field)
+        this.beam(from,end,.07,basic('#fff4e2'),.14,field)
+        this.flash(from,teamColor[a.team],13,.3)
+        if(!e.target.seat?.human) {
+          this.flash(to,teamColor[a.team],5,.22)
+          this.burst(to,12,teamColor[a.team],1.2)
+        }
+      }
+      if(type==='shield') {
+        const {x}=g.teams[e.id].clock
+        this.flash({x,y:14,z:0},teamColor[e.id],e.open?95:60,e.open?.9:.5)
+        if(e.open) this.burst({x:x-Math.sign(x)*9,y:15,z:0},50,teamColor[e.id],3)
       }
       if(type==='kill' && !e.fell){
         const at={x:a.x,y:a.y+a.height*.56,z:a.z}
@@ -639,7 +660,7 @@ export class Deck {
       this.fieldView(g,look,dt)
       this.guide(g,goal)
     }
-    this.effects(events,field)
+    this.effects(g,events,field)
     if(this.ending) this.explosion(dt)
     this.world.update(g,dt,map,cam.position)
     this.followSun(map)

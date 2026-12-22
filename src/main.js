@@ -276,17 +276,20 @@ function notify(events){
   for(const e of events){
     const {a,source,type}=e
     if(type==='hit'){
-      if(source.seat?.human) hitUntil=g.time+.11
+      if(source.seat?.human) {
+        if(e.damage) hitUntil=g.time+.11
+        else if(g.time>annUntil) say('Shield up · Lead on relays to drop it',1.6)
+      }
       if(a.seat?.human && view==='field') {
         const fresh=damage.hit(g.time,direction(a,source),e.damage)
         splatter($('#splatter'),damage.angle-look.yaw,fresh)
       }
-      if(!a.team && a.kind==='clock' && g.time>annUntil) say('Day clock under attack!',1.75)
+      if(!a.team && a.kind==='clock' && e.damage && g.time>annUntil) say('Day clock under attack!',1.75)
     }
     if(type==='kill'){
       if(!g.lesson) log(ui.killLine(e))
       if(a.seat?.human) {
-        killer=source?source.seat?.name||'a '+ui.title(source).toLowerCase():''
+        killer=source?source.seat?.name||(source.kind==='clock'?'the Night clock tower':'a '+ui.title(source).toLowerCase()):''
         go('buy')
       } else if(source?.seat?.human) {
         earned+=a.bounty
@@ -308,11 +311,15 @@ function notify(events){
       if(!e.id) say(e.r.name+(e.what==='taken'?' relay captured':' relay lost'),2.2)
       else if(e.what==='taken') say('Night took '+e.r.name,2.2)
     }
+    if(type==='shield') say(e.id?(e.open?'Night shield down · Break their clock!':'Night shield is back up'):
+      e.open?'Day shield down · Take a relay back!':'Day shield restored',3)
+    if(type==='strike' && e.target.seat?.human) say('The clock tower has you · Get out of the ring!',1.4)
+    if(type==='quota') say(e.id?'Night is close to the scrap quota · Take their relays!':'Day is close to the scrap quota · Hold the relays!',4)
     if(type==='pickup' && a.seat?.human) say({repair:'+75 repair',scrap:'+25 pay',overcharge:'Overcharge · Double damage for 18 s'}[e.p.kind],1.8)
-    if(type==='delivery' && g.time>annUntil) say(e.id?'Night delivered scrap · +'+e.budget+' budget':'Day haul · +'+e.budget+' team budget · +'+e.pay+' pay')
+    if(type==='delivery' && g.time>annUntil) say(e.id?'Night delivered '+e.budget+' scrap':'Day delivered '+e.budget+' scrap · +'+e.pay+' pay')
     if(type==='escort' && !e.id) say(e.name+' — '+(e.what==='cancel'?'Back to the lane.':'I’ve got the '+(e.what==='minion'?'wave.':'harvester.')))
     if(type==='unavailable') say('No crewmate available')
-    if(type==='whistle') say('Overtime  ·  Both clocks are winding down',4)
+    if(type==='whistle') say('Overtime  ·  Shields off, both clocks winding down',4)
     if(type==='end') {
       if(g.lesson) {
         records.trained=true
@@ -347,7 +354,7 @@ function hud(goal=objective(g)){
   $('#crosshair').style.setProperty('--recover',a.period>.3 && a.cool>0 ? 1-a.cool/a.period : 0)
   const escort=g.teams[0].escort
   const cancelling=escort && ally && (escort.target===ally || (ally.wave && escort.target.wave===ally.wave))
-  markup('#target',enemy && enemy!==goal.target && !g.lesson?`<b>${enemy.seat?.name||ui.title(enemy)}${enemy.seat?' · '+ui.cap(enemy.kind):''}</b><div class="meter night"><i style="width:${enemy.hp/enemy.max*100}%"></i></div>${shot?'':'<small>Out of range</small>'}`:'')
+  markup('#target',enemy && enemy!==goal.target && !g.lesson?`<b>${enemy.seat?.name||ui.title(enemy)}${enemy.seat?' · '+ui.cap(enemy.kind):''}</b><div class="meter night"><i style="width:${enemy.hp/enemy.max*100}%"></i></div>${enemy.kind==='clock'&&!g.exposed(1)?'<small>Shield up</small>':shot?'':'<small>Out of range</small>'}`:'')
   markup('#health',`<div class="${a.hp/a.max<.3?'danger':'day'}">${icon('hp')} ${Math.ceil(a.hp)} <small>/ ${a.max}</small></div><span class="meter day"><i style="width:${a.hp/a.max*100}%"></i></span><b>${ui.cap(a.kind)}</b><div class="moves"><span class="${g.time<a.dashAt?'':'on'}"><kbd>Shift</kbd> Dash</span>${powered(a,g.time)?`<em>Overcharge ${powered(a,g.time)}</em>`:''}</div>`)
   markup('#pay',`My pay <strong>${icon('pay')} ${g.player.pay}</strong>`)
   const cue=guidance(g,goal,enemy,shot)

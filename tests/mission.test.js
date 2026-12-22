@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {Match, CLOCK, DT, direction, dist, terminal, routes, units} from '../src/game.js'
+import {Match, CLOCK, DT, WARMUP, direction, dist, terminal, routes, units} from '../src/game.js'
 import {Training} from '../src/training.js'
 import {objective, guidance, station} from '../src/objective.js'
 import {machineSamples} from '../src/sound.js'
@@ -138,8 +138,31 @@ test('objectives stay on one relay until it is taken',()=>{
   assert.equal(objective(g).target,first)
   first.owner=0
   assert.equal(objective(g).target,g.relays[2])
+  // The clock is only worth a visit once its shield is down.
   g.relays[2].owner=0
+  assert.equal(objective(g).target,g.relays[0])
+  assert.match(objective(g).detail,/Shields hold for \d+ s more/)
+  g.time=WARMUP
   assert.equal(objective(g).target,g.teams[1].clock)
+  g.relays[0].owner=g.relays[1].owner=1
+  g.relays[2].owner=null
+  assert.ok(objective(g).relay)
+})
+test('Breakers are sent to the relays while the shield is up, and never into the tower',()=>{
+  const g=new Match(1,3),n=g.teams[1]
+  g.player.pay=60
+  g.deploy('breaker')
+  tick(g)
+  assert.ok(objective(g).relay)
+  // All three held before the shields may drop: nothing left but to wait.
+  g.relays.forEach(r=>{r.owner=0;r.control=1})
+  assert.equal(objective(g).target,n.clock)
+  assert.match(objective(g).detail,/drops in \d+ s/)
+  Object.assign(g.player.unit,{x:80,y:0,z:0})
+  assert.match(cue(g),/Stay out of the tower/)
+  g.time=WARMUP
+  assert.match(objective(g).detail,/shield is down/)
+  assert.doesNotMatch(cue(g),/Stay out/)
 })
 test('a truck wreck at the depot cannot deny a haul that was already paid',()=>{
   const g=new Match(1,1)
@@ -154,7 +177,7 @@ test('a truck wreck at the depot cannot deny a haul that was already paid',()=>{
 test('machine sounds are finite, normalized and free of clicks at buffer boundaries',()=>{
   for(const rate of [44100,48000]){
     const bank=machineSamples(rate)
-    for(const name of ['motor','step','relay','runner','sweeper','breaker','contact','wreck','jump','land']){
+    for(const name of ['motor','step','relay','runner','sweeper','breaker','contact','wreck','jump','land','strike','drop','raise']){
       const data=bank[name]
       let peak=0,power=0
       for(const x of data){

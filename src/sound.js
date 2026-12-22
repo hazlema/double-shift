@@ -101,6 +101,27 @@ export function machineSamples(rate) {
       out[i]=.28*rumble*pulse+low*2.4+.28*hiss
     }
   })
+  // The clock tower's arc, and its shield dropping or coming back.
+  make('strike',.62,(air,ring,out)=>{
+    air(0,.04,1800,9500,1.2);ring(0,.12,latch,.35,2.1)
+    let phase=0
+    for(let i=0;i<out.length;i++) {
+      const t=i/rate
+      phase+=(1500*Math.exp(-t*13)+95)/rate
+      out[i]+=(phase%1-.5)*1.3*Math.exp(-t*9)*(.7+.3*Math.sign(Math.sin(t*754)))
+    }
+    air(.02,.5,260,5200,.6);ring(.01,.5,hull,.5,1.2)
+  })
+  for(const [name,from,to] of [['drop',520,46],['raise',70,430]]) make(name,1.5,(air,ring,out)=>{
+    let phase=0
+    for(let i=0;i<out.length;i++) {
+      const t=i/out.length
+      phase+=from*(to/from)**(t**.7)/rate*Math.PI*2
+      out[i]+=(Math.sin(phase)+.5*Math.sin(phase*2.01)+.3*Math.sin(phase*3.02))*.55*(1-t)**1.4*Math.min(1,t*14)
+    }
+    if(name==='drop') {air(0,.09,500,7000,1);ring(0,.6,plate,.4,.7);air(.05,1.2,900,6500,.35,.02)}
+    else {air(.1,1.2,700,5200,.28,.3);ring(.95,.5,latch,.3,1.4)}
+  })
   return bank
 }
 
@@ -238,6 +259,8 @@ export class Sound {
         this.say(event.loser.team?'day':'night')
       }
       if(type==='whistle') this.say('overtime')
+      if(type==='shield') this.emit(event.open?'drop':'raise',id&&event.open?.62:.46)
+      if(type==='quota') this.emit('taken',.4,0,id?.7:1.2)
       if(type==='streak') this.say(event.key)
       if(type==='relay' && !id) {
         this.emit(event.what,.5)
@@ -257,6 +280,10 @@ export class Sound {
       if(type==='hit' && (local||self) && !(t<this.nextContact)) {
         this.nextContact=t+.102
         this.emit('contact',self?.32:.22,self?Math.sin(direction(a,source)-yaw)*.75:pan,self?.59:1)
+      }
+      if(type==='strike') {
+        const hurt=event.target===a,near=Math.min(range,dist(a,event.target))
+        if(near<55) this.emit('strike',hurt?.85:.5/(1+near*.06),pan)
       }
       if(type==='kill'||type==='blast') {
         const major=unit?.kind==='harvester'||self

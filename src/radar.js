@@ -1,7 +1,7 @@
 // Minimap. The floor plan is painted once from the same boxes the game
 // collides with. Blips are redrawn a few times a second.
 import { solids, relays, bounds, top } from './map.js'
-import { dist } from './game.js'
+import { dist, GUARD } from './game.js'
 
 const colors=['#ff9b39','#cc9cff']
 const W=bounds.x+4,H=bounds.z+2
@@ -60,6 +60,10 @@ export function radar(canvas,g,look,goal) {
     if(a.hp<=0||a.safe||a.seat?.human) continue
     const c=colors[a.team]
     if(a.kind==='clock') {
+      if(!g.lesson && !g.exposed(a.team)) {
+        ctx.fillStyle=c+'2e';ctx.strokeStyle=c;ctx.lineWidth=1.3*u
+        ctx.beginPath();ctx.arc(a.x,a.z,a.radius+GUARD.reach,0,7);ctx.fill();ctx.stroke()
+      }
       ctx.fillStyle=c
       ctx.fillRect(a.x-5,a.z-5,10,10)
     } else if(a.kind==='turret') {

@@ -3,13 +3,18 @@ import * as map from './map.js'
 import { base, flip, STEP, GRAVITY, VOID } from './map.js'
 import { field, next, locate, nodes, clear, travel, PAD, DROP } from './nav.js'
 
-export const DT = 1 / 60, WAVE = 45, SHIFT = 600, CLOCK = 2400
-// Holding more relays than the other shift runs their clock down, but only so
-// far. Somebody still has to walk in and finish it.
-export const DRAIN = .8, DRAIN_FLOOR = 200, CAPTURE = 5
-// A clock is braced, and shrugs off most damage, until the other shift leads on
-// relays. This is what makes the middle worth fighting over.
-export const BRACED = .4
+export const DT = 1 / 60, WAVE = 45, SHIFT = 600, CLOCK = 2000
+export const CAPTURE = 5
+// A clock tower is shielded, and shoots whoever comes close from any side, until
+// the other shift leads on relays. Then both switch off. Every shot in a row at
+// the same machine hits harder, so nobody sneaks in ahead of their crew.
+export const GUARD = { reach:16, period:.9, damage:40, heat:30, height:17 }
+export const WARMUP = 90
+// Outside the rampart guns, where Breakers wait for the shield to drop.
+export const STAGE = 43
+// The first shift to turn in this much salvage wins, clock or no clock. Relays
+// earn by the second.
+export const QUOTA = 3000, SALVAGE = { crew:15, harvester:50, relay:2 }
 export const units = {
   runner:    { hp:100, speed:10.4, radius:.64, height:2.45, range:38, period:.15, damage:5, rent:0, bounty:25, share:5, leap:10, dash:27 },
   sweeper:   { hp:150, speed:8.2, radius:.91, height:2.15, range:30, period:1, damage:40, rent:40, bounty:25, share:5, leap:9.3, dash:23 },
@@ -62,7 +67,7 @@ const crews=[['You','Rivet','Gasket','Shim','Torque'],['Cinder','Hex','Sprocket'
 function makeTeam(id,level) {
   const sign=id===0?1:-1
   const place=p=>({y:0,...flip(p,id)})
-  return { id,level,sign,budget:150,scrap:0,next:'safe',override:false,escort:null,
+  return { id,level,sign,budget:150,scrap:0,open:false,next:'safe',override:false,escort:null,
     seats:crews[id].map((name,i)=>({
       name,team:id,i,pay:50,plating:false,drive:false,unit:null,wait:0,human:!id&&!i,kills:0,deaths:0
     })),
@@ -78,7 +83,7 @@ export class Match {
   constructor(difficulty=1,seed=Math.random()*2**32) {
     this.seed=seed>>>0
     this.difficulty=difficulty
-    this.teams=[makeTeam(0,1),makeTeam(1,difficulty)]
+    this.teams=[makeTeam(0,Math.min(1,difficulty)),makeTeam(1,difficulty)]
     this.player=this.teams[0].seats[0]
     this.time=0
     this.ticks=0
@@ -121,7 +126,8 @@ export class Match {
     return a
   }
   cost(kind,seat=this.player) { return seat.unit?.kind===kind?0:units[kind].rent }
-  exposed(team) { return this.time>=SHIFT || this.held(1-team)>this.held(team) }
+  // Is this shift's clock open to attack? Never in the opening minute and a half.
+  exposed(team) { return this.time>=SHIFT || this.time>=WARMUP && this.held(1-team)>this.held(team) }
   held(team) { return this.relays.filter(r=>r.owner===team).length }
   // Where a unit steps out. Relays only serve the shift that owns them.
   spot(seat,at=null) {
@@ -269,7 +275,7 @@ export class Match {
       if(length<=a.speed*DT) a.leg+=home?-1:1
     } else if(home) {
       t.budget+=config.budget
-      t.scrap+=config.budget
+      this.turnIn(t,config.budget)
       for (const s of t.seats) s.pay+=config.pay
       if(t.escort?.target===a) t.escort=null
       if(!t.id && a.ordered) this.stats.hauls++
@@ -303,6 +309,7 @@ export class Match {
     }
     if(!source) return
     const other=this.teams[source.team]
+    if(source.seat) this.turnIn(other,a.seat?SALVAGE.crew:SALVAGE[a.kind]||0)
     if(source.kind==='turret') {
       other.budget+=a.bounty
       if(!other.id && source.manual) this.stats.turretKills++
@@ -318,6 +325,12 @@ export class Match {
       }
       for(const s of other.seats) s.pay+=s===source.seat?a.bounty:a.share
     }
+  }
+  // Hauls and wrecks both count toward the quota.
+  turnIn(t,amount) {
+    const before=t.scrap/QUOTA
+    t.scrap+=amount
+    if(before<.75 && t.scrap/QUOTA>=.75) this.event('quota',{id:t.id})
   }
   streak() {
     this.stats.kills++
@@ -340,7 +353,7 @@ export class Match {
       if(source.kind==='runner') damage*=.6
     }
     if(a.kind==='clock') {
-      if(!this.exposed(a.team)) damage*=BRACED
+      if(!this.exposed(a.team)) damage=0
       if(source.seat?.human) this.stats.damage+=Math.min(a.hp,damage)
       this.teams[a.team].attackUntil=this.time+3
     }
@@ -417,6 +430,8 @@ export class Match {
     }
     // Relays: hold on to a post already taken up, then send whoever is closest.
     let posts=[1,2,2][t.level]
+    // With the shield down, taking a relay back is the best defence there is.
+    if(t.level && this.exposed(t.id) && this.time<SHIFT) posts++
     const wanted=this.relays.filter(r=>r.owner!==t.id || r.contested)
     for(const a of idle()) if(posts && a.job==='relay' && wanted.includes(a.goal)) {
       give(a,'relay',a.goal)
@@ -626,10 +641,26 @@ export class Match {
     }
     this.shoot(a,target,x,y,z)
   }
+  strike(t) {
+    const a=t.clock
+    a.cool=Math.max(0,a.cool-DT)
+    if(a.cool>0 || a.hp<=0 || this.exposed(t.id)) return
+    const target=nearest(this.teams[1-t.id].active,a,b=>(b.seat||b.wave) && !(b.shield>this.time) &&
+      dist(a,b)-a.radius<GUARD.reach && this.sight(a,b))
+    a.heat=target && target===a.mark?a.heat+1:0
+    a.mark=target
+    if(!target) return
+    a.cool=GUARD.period
+    a.shotAt=this.time
+    const yaw=direction(a,target)
+    this.hit(target,a,(GUARD.damage+GUARD.heat*a.heat)*[.6,1,1][t.level])
+    this.event('strike',{a,target,from:{x:a.x+Math.cos(yaw)*a.radius,y:GUARD.height,z:a.z+Math.sin(yaw)*a.radius},
+      to:{x:target.x,y:target.y+target.height*.6,z:target.z}})
+  }
   // Walls, pillars and floors all hide a target.
   sight(a,b) {
     const from={x:a.x,y:a.y+eye(a),z:a.z},to={x:b.x,y:b.y+Math.min(b.height*.7,3),z:b.z}
-    for(const o of this.cover) if(o!==b && blocked(from,to,o)) return false
+    for(const o of this.cover) if(o!==b && o!==a && blocked(from,to,o)) return false
     return map.sees(from,to)
   }
   pick(a,enemies) {
@@ -668,7 +699,7 @@ export class Match {
       return
     }
     const goal=a.goal && (a.goal.hp===undefined || a.goal.hp>0)?a.goal:null
-    let spot={x:(breaker?95:88)*t.sign,z:a.lane,y:0}
+    let spot={x:(breaker?95:80)*t.sign,z:a.lane,y:0}
     if(a.errand) spot=a.errand
     else if(a.job==='relay' && goal) {
       if(apart(a,goal)<goal.radius*.7) {
@@ -687,9 +718,10 @@ export class Match {
     else if(a.trail?.length) spot=a.trail[0]
     else if(goal && (goal.x-a.x)*t.sign>-9) spot={x:goal.x+t.sign*(breaker?1:-1.25),z:a.lane,y:0}
     else if(!goal && this.waveIn<9 && a.x*t.sign<-40) spot={x:-64*t.sign,z:a.lane,y:0}
+    if(breaker && a.job==='push' && !a.errand && !this.exposed(1-t.id) && spot.x*t.sign>STAGE) spot={x:STAGE*t.sign,z:a.lane,y:0}
     if(target) {
       const close=dist(a,target)-target.radius
-      if(a.job==='push' && breaker && close>3) {
+      if(a.job==='push' && breaker && close>3 && (target.kind!=='clock' || this.exposed(1-t.id))) {
         if(target.kind==='clock') spot={x:95*t.sign,z:a.lane,y:0}
         else if(target.kind!=='turret' || target.y<1) spot=target
       } else if(!a.errand && close<a.range*.5 && (a.job==='push'||!goal||dist(a,goal)<6||target===goal)) {
@@ -814,11 +846,8 @@ export class Match {
         r.control+=clamp(rest-r.control,-DT/CAPTURE*.4,DT/CAPTURE*.4)
       }
     }
-    const lead=this.held(0)-this.held(1)
-    if(lead) {
-      const clock=this.teams[lead>0?1:0].clock
-      if(clock.hp>DRAIN_FLOOR) clock.hp=Math.max(DRAIN_FLOOR,clock.hp-Math.abs(lead)*DRAIN*DT)
-    }
+    // Every held relay turns in salvage each second.
+    if(this.ticks%60===0) for(const r of this.relays) if(r.owner!==null) this.turnIn(this.teams[r.owner],SALVAGE.relay)
   }
   collect() {
     for(const p of this.pickups) {
@@ -873,15 +902,22 @@ export class Match {
         this.advance(a,()=>a.seat?.human?this.human(a,input):this.bot(a,t,enemies))
       }
     }
+    for(const t of this.teams) this.strike(t)
     this.capture()
+    for(const t of this.teams) {
+      const open=this.exposed(t.id)
+      if(open!==t.open) {t.open=open;this.event('shield',{id:t.id,open})}
+    }
     this.collect()
     this.entities=this.entities.filter(a=>a.hp>0 || a.kind==='clock')
     if(this.ticks===SHIFT/DT) this.event('whistle')
     if(this.time>SHIFT) for(const t of this.teams) t.clock.hp=Math.max(0,t.clock.hp-5*DT)
     const [day,night]=this.teams
-    if(day.clock.hp<.00001 || night.clock.hp<.00001 || this.time>=900) {
-      const tied=Math.abs(day.clock.hp-night.clock.hp)<.00001
+    const broken=day.clock.hp<.00001 || night.clock.hp<.00001,met=Math.max(day.scrap,night.scrap)>=QUOTA
+    if(broken || met || this.time>=900) {
+      const tied=met&&!broken || Math.abs(day.clock.hp-night.clock.hp)<.00001
       this.winner=tied?(night.scrap>day.scrap?1:0):Number(night.clock.hp>day.clock.hp)
+      this.how=broken?this.time>SHIFT?'time':'clock':met?'quota':'time'
       this.event('end',{loser:this.teams[1-this.winner].clock})
     }
   }

@@ -1,4 +1,4 @@
-import { levels, units, routes, CLOCK, SHIFT, summary, clamp, apart, dist, door, terminal, direction } from './game.js'
+import { levels, units, routes, CLOCK, SHIFT, WARMUP, QUOTA, GUARD, summary, clamp, apart, dist, door, terminal, direction } from './game.js'
 import { travel } from './nav.js'
 import { icon } from './icons.js'
 
@@ -9,6 +9,7 @@ export function time(t) {
   return String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0')
 }
 const sun=icon('sun'),moon=icon('moon')
+export const count=n=>Math.floor(n).toLocaleString('en-US')
 export const button=(action,content,cls='',disabled=false)=>`<button type="button" class="btn ${cls}" data-action="${action}" ${disabled?'disabled':''}><span>${content}</span></button>`
 export function home(level,records,trained) {
   return `<section class="home">
@@ -16,7 +17,7 @@ export function home(level,records,trained) {
     <div class="panelBack"></div>
     <div class="menu">
       <h1><img src="./double-shift.svg" alt="Double Shift"></h1>
-      <div class="tagline"><strong>Break the Night clock to win.</strong><div>Hold the relays, cut off their scrap, then walk a heavy Breaker through the front gate.</div></div>
+      <div class="tagline"><strong>Break the Night clock to win.</strong><div>Hold the relays to drop its shield, then walk a heavy Breaker through the gate. Or be first to ${count(QUOTA)} scrap.</div></div>
       <div class="difficulty">
         <div class="dhead"><span>Bot difficulty</span><span>Best grade</span><span>Fastest win</span></div>
         ${levels.map((l,i)=>`<button type="button" class="choice ${level===i?'chosen':''}" data-action="level-${i}" aria-pressed="${level===i}"><span class="choiceIn"><b><i class="bars l${i}"><i></i><i></i><i></i></i>${l}</b>
@@ -50,7 +51,7 @@ export function pause(training,settings){
 }
 export function help() {
   return `<div class="curtain"><section class="dialog help"><h2>${icon('book')}How to play</h2>
-    <p>You’re <b class="day">Day Shift</b>. Destroy the <b class="night">purple Night clock</b> first. At ten minutes both clocks wind down. The most scrap wins a tie.</p>
+    <p>You’re <b class="day">Day Shift</b>. Destroy the <b class="night">purple Night clock</b>, or be first to turn in <b>${count(QUOTA)} scrap</b>. At ten minutes both clocks wind down.</p>
     <div class="keys">
       <kbd>W A S D</kbd><span>Move</span><kbd>Mouse</kbd><span>Aim</span>
       <kbd>Right mouse</kbd><span>Hold to move forward</span><kbd>Left mouse</kbd><span>Hold to fire</span>
@@ -58,14 +59,13 @@ export function help() {
       <kbd>E</kbd><span>Use a terminal, relay or clock</span><kbd>Middle / Q</kbd><span>Order an escort</span>
       <kbd>Tab</kbd><span>Scoreboard</span><kbd>Esc</kbd><span>Pause and settings</span>
     </div>
-    <h3>1 &nbsp; Hold the relays</h3>
-    <p>Stand in the ring at Engine, Midspan or Crane to take it. While you hold more than Night, their clock is exposed. It runs down and takes full damage. Otherwise it is braced and shrugs most hits off. You can shop at a relay you hold, and step out there after a wreck.</p>
-    <h3>2 &nbsp; Cut off the scrap</h3>
-    <p>Runners do triple damage to trucks. Wreck the purple harvester in the engine pit to stop a payout and earn 40 pay.</p>
-    <h3>3 &nbsp; Break the clock</h3>
-    <p>Spend 60 of <b>your pay</b> on a Breaker. In command, spend 100 <b>team budget</b> to double the next wave. Go in together, get within 9 m and keep hitting. Rentals end on death or switch.</p>
-    <h3>Getting around</h3>
-    <p>Yellow arrows on the floor lead to your goal. Round pads throw you to higher ground. Belts by each gate carry you out. A Sweeper blast at your own feet launches you without hurting.</p>
+    <div class="guide">${[
+      ['1 &nbsp; Hold the relays','Stand in the ring at Engine, Midspan or Crane to take it. Every relay you hold turns in scrap each second. You can shop at one, and step out there after a wreck.'],
+      ['2 &nbsp; Drop the shield',`Each clock has a shield, and a tower that shoots anyone within ${GUARD.reach} m, harder with every hit. Hold more relays than Night and both switch off. Shields always hold for the first ${WARMUP} seconds. The same rules protect your clock.`],
+      ['3 &nbsp; Break the clock','Spend 60 of <b>your pay</b> on a Breaker. In command, spend 100 <b>team budget</b> to double the next wave. Go in together, get within 9 m and keep hitting. Rentals end on death or switch.'],
+      ['4 &nbsp; Fill the quota','Relays, hauls, crew wrecks and harvester wrecks all count as scrap. Runners do triple damage to trucks. Wreck the purple harvester in the engine pit to stop a payout and earn 40 pay.'],
+      ['Getting around','Yellow arrows on the floor lead to your goal. Round pads throw you to higher ground. Belts by each gate carry you out. A Sweeper blast at your own feet launches you without hurting.']
+    ].map(([title,text])=>`<div><h3>${title}</h3><p>${text}</p></div>`).join('')}</div>
     ${button('back',icon('back')+'Back','primary')}
     </section></div>`
 }
@@ -95,7 +95,7 @@ export function buy(g,selected,portraits,killer,at){
       'Take command to double the next wave. Rent a Breaker and follow it.':
     selected==='runner' && p.pay>=60?'You can rent a Breaker. Attack the clock with your wave.':
     selected==='runner'?'Fast and free. Good for taking relays and wrecking the purple harvester.':
-    selected==='breaker'?'Follow the wave to the Night clock. Get within 9 m.':'Clear groups of purple units to open a path.'
+    selected==='breaker'?'Take relays until the Night shield drops, then get within 9 m of the clock.':'Clear groups of purple units to open a path.'
   return `<section class="buy ${training?'training':''}">
     <header><h2 class="day">${sun}Day Shift <i>/</i> <span>Buy terminal</span></h2>
     ${g.started && !training?`<div id="buyWave">${launchTime(g)}</div>`:''}
@@ -127,37 +127,47 @@ export function buy(g,selected,portraits,killer,at){
 }
 const meter=(percent,cls='')=>`<span class="meter ${cls}"><i style="width:${clamp(percent,0,100)}%"></i></span>`
 export function clocks(g) {
-  const [d,n]=g.teams
+  const d=g.teams[0]
   if(g.lesson) return g.lesson==='orders'?'':`<div class="lesson-step">Training &nbsp; ${g.lessonStep} / 5</div>`
   const ot=g.time>=SHIFT
   return `<div class="clocks">
-    <div class="day clock ${g.exposed(0)?'':'braced'}">Day clock ${sun} ${meter(d.clock.hp/CLOCK*100)}<b>${Math.ceil(d.clock.hp)}</b></div>
+    ${standing(g,0)}
     <div class="timer ${ot?'danger':''}">${icon('clock')} ${time((ot?900:SHIFT)-g.time)}</div>
-    <div class="night clock ${g.exposed(1)?'':'braced'}"><b>${Math.ceil(n.clock.hp)}</b>${meter(n.clock.hp/CLOCK*100)} ${moon} Night clock</div>
+    ${standing(g,1)}
   </div>${posts(g)}<div class="wave">${ot?'Overtime &nbsp; / &nbsp; ':''}${g.started?'Next wave <b>'+time(g.waveIn)+'</b>':'First wave on deploy'}${d.reinforced?'<strong>Reinforced</strong>':''}</div>`
 }
-const side=['day','night']
+const side=['day','night'],shift=['Day','Night']
+// One shift's clock and scrap, with stripes while the clock is shielded.
+function standing(g,id) {
+  const {clock,scrap}=g.teams[id],open=g.exposed(id)
+  const bar=(share,text,cls)=>`<span class="meter ${cls}"><i style="width:${clamp(share*100,0,100)}%"></i><b>${text}</b></span>`
+  const rows=[[`${shift[id]} clock ${open?id?moon:sun:icon('shield')}`,bar(clock.hp/CLOCK,count(Math.ceil(clock.hp)),open?'':'shielded')],
+    ['Scrap',bar(scrap/QUOTA,count(scrap)+' / '+count(QUOTA),'quota '+(scrap>=QUOTA*.75?'close':''))]]
+  return `<div class="${side[id]} clock">${rows.map(r=>(id?[...r].reverse():r).map(c=>c[0]==='<'?c:`<span>${c}</span>`).join('')).join('')}</div>`
+}
 // The three relays, with a bar that fills while someone is taking one.
 function posts(g) {
-  const lead=g.held(0)-g.held(1)
+  const open=[0,1].filter(i=>g.exposed(i)),wait=WARMUP-g.time
+  const state=g.time>=SHIFT?'':wait>0?`<em>Shields hold ${time(wait)}</em>`:
+    open.map(i=>`<em class="${side[1-i]}">${shift[i]} shield down</em>`).join('')||'<em>Shields up</em>'
   return `<div class="posts">${g.relays.map(r=>{
     const taking=Math.abs(r.control)<1&&r.control
     return `<span class="${r.owner===null?'':side[r.owner]} ${r.contested?'contested':''}">${r.name}${taking?`<i class="${side[r.control>0?0:1]}" style="width:${Math.abs(r.control)*100}%"></i>`:''}</span>`
-  }).join('')}${lead?`<em class="${side[lead>0?0:1]}">${lead>0?'Night':'Day'} clock exposed</em>`:''}</div>`
+  }).join('')}${state}</div>`
 }
 export function feed(list,now) {
   return list.filter(f=>now-f.at<6).map(f=>`<div style="opacity:${Math.min(1,6-(now-f.at))}">${f.html}</div>`).join('')
 }
-export const title=a=>a.kind==='minion'?'Crawler':cap(a.kind)
+export const title=a=>a.kind==='minion'?'Crawler':a.kind==='clock'?shift[a.team]+' clock':cap(a.kind)
 const who=a=>`<b class="${side[a.team]}">${a.seat?.name||title(a)}</b>`
 export function killLine({a,source,fell}) {
   if(a.wave||a.kind==='clock') return ''
   return source?who(source)+icon(fell?'fall':source.wave?'runner':source.kind)+who(a):who(a)+icon('fall')+'fell'
 }
-export const relayLine=({r,id})=>`<b class="${side[id]}">${id?'Night':'Day'}</b> took ${r.name}`
+export const relayLine=({r,id})=>`<b class="${side[id]}">${shift[id]}</b> took ${r.name}`
 export function scores(g) {
   const row=s=>`<tr class="${s.human?'me':''}"><td>${s.name}</td><td>${s.unit?cap(s.unit.kind):'<i>'+Math.ceil(s.wait)+' s</i>'}</td><td>${s.kills}</td><td>${s.deaths}</td><td>${s.team?'':s.pay}</td></tr>`
-  return `<div class="scores">${g.teams.map((t,i)=>`<div class="${side[i]}"><h3>${i?moon:sun} ${i?'Night':'Day'} Shift<span>${g.held(i)} of 3 relays · Clock ${Math.ceil(t.clock.hp)}</span></h3><table>
+  return `<div class="scores">${g.teams.map((t,i)=>`<div class="${side[i]}"><h3>${i?moon:sun} ${shift[i]} Shift<span>Scrap ${count(t.scrap)} / ${count(QUOTA)} · Clock ${count(Math.ceil(t.clock.hp))}</span></h3><table>
     <tr><th>Crew</th><th>Machine</th><th>Wrecks</th><th>Lost</th><th>${i?'':'Pay'}</th></tr>${[...t.seats].sort((a,b)=>b.kills-a.kills).map(row).join('')}</table></div>`).join('')}</div>`
 }
 export function command(g,from,placing){
@@ -243,11 +253,11 @@ export function fieldLabels(g,deck,look,goal){
   if(!g.lesson && apart(player,door)<14) label(door,3.94,'Take command','day')
   for(const r of g.relays) if(!g.lesson && r!==goal.target && dist(player,r)<60) label(r,5.6,r.name,r.owner===null?'plain':side[r.owner])
   for(const p of g.pickups) if(p.ready>g.time && p.ready-g.time<10 && apart(player,p)<9) label(p,1.2,Math.ceil(p.ready-g.time)+' s','plain')
-  if(goal.target) out+=waypoint(player,goal.target,deck,look)
+  if(goal.target) out+=waypoint(player,goal.target,deck,look,goal.target.kind==='clock'&&!g.exposed(goal.target.team))
   return out
 }
 
-function waypoint(player,target,deck,look) {
+function waypoint(player,target,deck,look,shielded) {
   const truck=target.kind==='harvester',shop=target===terminal,relay=!target.kind&&!shop
   const name=shop?'Buy terminal':relay?target.name+' relay':truck?'Night harvester':target.team?'Night clock':'Day clock'
   const straight=Math.max(0,dist(player,target)-target.radius)
@@ -263,22 +273,23 @@ function waypoint(player,target,deck,look) {
   const hp=target.max?meter(target.hp/target.max*100):''
   const tone=relay?target.owner===null?'plain':side[target.owner]:target.team?'night':'day'
   return `<div class="waypoint pin ${tone}" style="left:${x}px;top:${y}px">
-    <b>${icon(shop?'pay':truck?'truck':relay?'relay':'clock')} ${name}${d>1?` &nbsp; ${d} m`:''}</b>${hp}<i>${arrow}</i></div>`
+    <b>${icon(shop?'pay':truck?'truck':relay?'relay':shielded?'shield':'clock')} ${name}${d>1?` &nbsp; ${d} m`:''}</b>${hp}<i>${arrow}</i></div>`
 }
 export function stub(g) {
   if(g.lesson) return `<div class="curtain"><section class="dialog finish">
     <h2>Training complete</h2><p>You stopped a <b>210-credit haul</b>, took a relay, doubled your wave and broke the Night clock.</p>
-    <p>In a match, start as a Runner and take the relays with your crew. Once you have 60 pay, rent a Breaker at a relay you hold or after a wreck. Follow your wave through the purple gate.</p>
+    <p>In a match, start as a Runner and take the relays with your crew. Holding more than Night drops the shield on their clock. Then rent a Breaker for 60 pay and follow your wave through the purple gate. The first shift to ${count(QUOTA)} scrap also wins.</p>
     <div class="homeBtns">${button('play','Play '+levels[g.difficulty],'primary')}${button('quit','Main menu')}</div>
     </section></div>`
   const {win,field,orders,grade}=summary(g),s=g.stats
+  const loser=shift[win?1:0],reason={clock:loser+' clock destroyed',quota:`${shift[win?0:1]} met the ${count(QUOTA)} scrap quota`,time:loser+' clock ran out first'}[g.how]
   const line=(text,n)=>`<div class="line">${text}<i></i><b>${n}</b></div>`
   return `<section class="result">
-    <div class="victor ${win?'day':'night'}">${win?sun:moon}<h2>${win?'Day':'Night'} Shift wins</h2></div>
+    <div class="victor ${win?'day':'night'}">${win?sun:moon}<h2>${win?'Day':'Night'} Shift wins</h2><p>${reason}</p></div>
     <div class="stubWrap"><div class="stub">
       <h2>Shift pay stub</h2><div>${levels[g.difficulty]} &nbsp; / &nbsp; ${time(g.time)}</div>
       <h3>Field ${field?icon('check'):''}</h3>
-      ${line('Rival crew wrecked',s.kills+' <small>best run '+s.best+'</small>')}${line('Enemy clock damage',Math.floor(s.damage)+' / '+CLOCK)}${line('Harvesters wrecked',s.wrecks)}${line('Night budget denied',s.denied)}
+      ${line('Rival crew wrecked',s.kills+' <small>best run '+s.best+'</small>')}${line('Enemy clock damage',Math.floor(s.damage)+' / '+CLOCK)}${line('Harvesters wrecked',s.wrecks)}${line('Night budget denied',s.denied)}${line('Scrap turned in',g.teams.map(t=>count(t.scrap)).join(' <small>to</small> '))}
       <h3>Your orders ${orders?icon('check'):''}</h3>
       ${line('Relays taken',s.relays)}${line('Hauls delivered',s.hauls)}${line('Turret kills',s.turretKills)}
       <div class="grade">Shift grade <b>${grade}</b></div>

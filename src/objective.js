@@ -1,4 +1,4 @@
-import {apart, direction, terminal, door, routes, haulValue, units, boosts} from './game.js'
+import {apart, direction, terminal, door, routes, haulValue, units, boosts, WARMUP, GUARD} from './game.js'
 import {travel} from './nav.js'
 
 // Somewhere to rent a machine: the base console, or the post of a relay Day holds.
@@ -35,23 +35,27 @@ export function objective(g) {
     return {target:truck,title:'Wreck the Night harvester',
       detail:`Deny Night ${amount} for defenses. Earn ${truck.bounty} pay.`}
   }
+  const shut=!g.exposed(1),early=Math.ceil(WARMUP-g.time)
   if(!g.lesson && a.kind==='runner' && g.player.pay>=units.breaker.rent) {
     const {target,far}=closest(a,[terminal,...g.relays.filter(r=>r.owner===0)])
     if(far<70 && g.held(0)>=g.held(1)) return {target,title:'Rent a Breaker',shop:true,
-      detail:`You have ${g.player.pay} pay. A Breaker costs ${units.breaker.rent} and cracks clocks.`}
+      detail:shut?`It costs ${units.breaker.rent} of your ${g.player.pay} pay. Have one ready for when the Night shield drops.`:
+        `You have ${g.player.pay} pay. A Breaker costs ${units.breaker.rent} and cracks clocks.`}
   }
   // Stay on one relay until it changes hands instead of chasing the closest.
   const open=g.relays.filter(r=>r.owner!==0)
-  if(!g.lesson && a.kind!=='breaker' && g.held(0)<2 && open.length) {
+  if(open.length && (shut || !g.lesson && a.kind!=='breaker' && g.held(0)<2)) {
     if(!open.includes(g.wanted)) g.wanted=closest(a,open).target
     const r=g.wanted
     if(r) return {target:r,title:'Take the '+relayName(r),relay:true,
-      detail:g.exposed(1)?'One more keeps the Night clock exposed while you push.':'Hold more relays than Night to expose their clock.'}
+      detail:!shut?'One more keeps the Night shield down while you push.':
+        early>0?`Shields hold for ${early} s more. Lead on relays by then to drop Night's.`:
+        'Hold more relays than Night to drop their shield and tower.'}
   }
   return {target:night.clock,title:'Destroy the Night clock',
-    detail:g.lesson?'Follow the orange squad. Finish the damaged clock.':
-      !g.exposed(1)?'It is braced and takes little damage until you lead on relays.':
-      a.kind==='breaker'?'Go in with a wave. Get within 9 m for double damage.':
+    detail:g.lesson?'Holding relays dropped its shield. Follow the orange squad and finish it.':
+      shut?`The shield drops in ${early} s. Wait outside the gate with your crew.`:
+      a.kind==='breaker'?'The shield is down. Get within 9 m for double damage.':
       a.kind==='sweeper'?'Clear purple squads so your wave can reach the clock.':
       'Push with your wave. A Breaker costs 60 pay.'}
 }
@@ -65,9 +69,10 @@ export function guidance(g,goal,aim,shot) {
     if(target.contested) return 'Clear the purple units out of the ring'
     return `Hold the ring · ${Math.round(Math.max(0,target.control)*100)}%`
   }
-  if(protect && reach<40) return 'Keep attackers away from the orange clock'
-  if(shot===target) return target.kind==='harvester'?'Stop here · Hold left mouse to fire':'Hold left mouse to fire'
   const delta=direction(a,target)-a.yaw,d=Math.hypot(target.x-a.x,target.z-a.z)-target.radius
+  if(protect && reach<40) return 'Keep attackers away from the orange clock'
+  if(target.kind==='clock' && target.team && !g.exposed(1) && d<GUARD.reach+16) return 'Stay out of the tower\'s ring until the shield drops'
+  if(shot===target) return target.kind==='harvester'?'Stop here · Hold left mouse to fire':'Hold left mouse to fire'
   // In the open and nearly in range, talk about aiming. Otherwise about walking.
   if(target.kind && d<a.range+18 && g.sight(a,target)) {
     if(Math.cos(delta)<.82) return 'Turn '+(Math.sin(delta)>0?'right':'left')+' with the mouse'

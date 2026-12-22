@@ -20,13 +20,14 @@ Round pads throw you up to the next level. A belt along the lane outside each ga
 
 Choose **Training run** for a quiet rehearsal of the whole loop: stop a truck, take a relay, order a bigger wave, buy a Breaker and break a damaged clock. Nothing shoots back, and it doesn't count toward your records. **Play match** skips it.
 
-1. You are Day Shift. **Destroy the purple Night clock to win.** You have four bot crewmates and so does Night.
+1. You are Day Shift. **Destroy the purple Night clock, or be first to turn in 3,000 scrap.** You have four bot crewmates and so does Night.
 2. Yellow arrows on the floor lead to your current goal. The first is Night's harvester at the Engine pile. Runners do triple damage to it. Wrecking it denies Night 210 and pays you 40.
-3. **Take relays.** Stand in the ring at Engine, Midspan or Crane until it turns orange. While you hold more than Night, their clock is *exposed*. It takes full damage and slowly runs down. Otherwise it is *braced* and only takes 40%. The same rules apply to yours.
-4. A relay you hold is also a shop and a place to step out after a wreck. Once you have 60 pay, rent a Breaker there.
-5. Go to the clock door in your base and choose **Take command** to spend team budget. **Reinforce wave** doubles the next wave from four crawlers to eight. Pads take turrets.
-6. Follow the wave through the purple gate. A Breaker hits from 9 m and does double damage to buildings.
-7. After ten minutes both clocks lose five health per second. If they expire together, the shift with more scrap wins. If scrap also ties, Day gets the decision.
+3. **Take relays.** Stand in the ring at Engine, Midspan or Crane until it turns orange. Each one you hold turns in 2 scrap a second.
+4. **Drop the shield.** A shielded clock takes no damage, and its tower shoots anyone who comes within 16 m from any side. Each shot in a row on the same machine hits harder. While you hold more relays than Night, their shield and tower are both off. Shields always hold for the first 90 seconds. The same rules protect your clock.
+5. A relay you hold is also a shop and a place to step out after a wreck. Once you have 60 pay, rent a Breaker there.
+6. Go to the clock door in your base and choose **Take command** to spend team budget. **Reinforce wave** doubles the next wave from four crawlers to eight. Pads take turrets.
+7. Follow the wave through the purple gate. A Breaker hits from 9 m and does double damage to buildings.
+8. After ten minutes both shields go down and both clocks lose five health per second. If they expire together, the shift with more scrap wins. If scrap also ties, Day gets the decision.
 
 | Input | Action |
 | --- | --- |
@@ -54,6 +55,17 @@ A Sweeper blast at your own feet launches you without hurting. The match keeps r
 
 ## Economy and scoring
 
+**Scrap** is the score. The first shift to 3,000 wins, even if both clocks are standing. Destroying a clock still wins at any score. The bars under the clocks show both totals, and a call goes out at 75%.
+
+| Source | Scrap |
+| --- | ---: |
+| Each relay you hold | 2 per second |
+| Safe or Engine delivery | 60 or 210 |
+| Rival crew wrecked by your crew | 15 |
+| Harvester wrecked by your crew | 50 |
+
+Kills by towers, turrets and crawlers don't count.
+
 **My pay** covers rentals and upgrades. The Runner is free, a Sweeper costs 40 and a Breaker 60. Plating and Drive cost 50 each and last the match. A wreck ends the rental. Switching while alive costs the full rental, keeps your health percentage and gives no refund. Standing in the ring when a relay turns pays 10.
 
 **Team budget** pays for turrets at 150 each and one extra squad per wave at 100. Each base has four pads. The two on the ramparts start with turrets, except Night's on Easy. The bot commander takes over when you leave. A route you choose persists until a wreck. A wreck loses the load and the truck returns empty after 15 seconds.
@@ -63,7 +75,7 @@ A Sweeper blast at your own feet launches you without hurting. The match keeps r
 | Safe | 60 | 10 | 31 seconds |
 | Engine | 210 | 25 | 59 seconds |
 
-A win starts at B, a loss at D. Gain a grade for 10 unit kills or 600 damage to the enemy clock. Gain another for five deliveries on a route you set, five kills by turrets you placed, or five relays taken. The best grade and fastest win are stored per difficulty when browser storage is available. Moving the offline file or changing browser profiles can start a separate history.
+A win starts at B, a loss at D. Gain a grade for 10 unit kills or 500 damage to the enemy clock. Gain another for five deliveries on a route you set, five kills by turrets you placed, or five relays taken. The best grade and fastest win are stored per difficulty when browser storage is available. Moving the offline file or changing browser profiles can start a separate history.
 
 ## Implementation and tuning
 
@@ -76,7 +88,7 @@ The fixed-step [match simulation](src/game.js) is independent of [Three.js rende
 
 The [design note](docs/superpowers/specs/2026-12-22-drydock-arena-design.md) covers why the map looks the way it does. The original [brief](idea-board.design.md) described a smaller deck with three a side and no healing.
 
-`npm run balance` plays full matches with a scripted player that uses normal pay, movement, sight lines and cooldowns. In the last run it won 8 of 8 on Easy, 12 of 16 on Normal and 3 of 16 on Hard. An idle player loses on Normal. These describe a script and don't predict how people will do. Set `LEVEL=1` and `N=16` to pick a difficulty and match count.
+`npm run balance` plays full matches with a scripted player that uses normal pay, movement, sight lines and cooldowns. In the last run of 48 matches each, it won 47 on Easy, 47 on Normal and 35 on Hard. Rushing the clock from the side with a Breaker won 37, 17 and 3. Standing still won 5, 1 and 0. These describe a script and don't predict how people will do. Set `LEVEL=1` and `N=16` to pick a difficulty and match count, and name the styles to play, as in `npm run balance push rush`.
 
 ## Development
 
